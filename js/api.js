@@ -1,0 +1,135 @@
+/** REST client for the Pixel Chat server. One place that knows the API shape. */
+
+export class ApiError extends Error {
+  constructor(code, message, status, details) {
+    super(message);
+    this.name = 'ApiError';
+    this.code = code;
+    this.status = status;
+    this.details = details;
+  }
+}
+
+export class Api {
+  constructor(baseUrl) {
+    this.baseUrl = String(baseUrl || '').replace(/\/+$/, '');
+    this.token = null;
+  }
+
+  setToken(token) {
+    this.token = token || null;
+  }
+
+  async request(path, { method = 'GET', body, auth = true } = {}) {
+    const headers = { accept: 'application/json' };
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    if (auth && this.token) headers.authorization = `Bearer ${this.token}`;
+
+    let response;
+    try {
+      response = await fetch(`${this.baseUrl}${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch (err) {
+      throw new ApiError('NETWORK', 'The server could not be reached. Check the connection.', 0);
+    }
+
+    const text = await response.text();
+    let data = null;
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = null;
+      }
+    }
+
+    if (!response.ok) {
+      const code = (data && (data.code || data.error)) || `HTTP_${response.status}`;
+      const message = (data && data.message) || `Request failed (${response.status})`;
+      throw new ApiError(code, message, response.status, data && data.details);
+    }
+    return data;
+  }
+
+  meta() {
+    return this.request('/api/v1/meta', { auth: false });
+  }
+
+  // --- login -------------------------------------------------------------
+
+  registerLegacy({ accountId, deviceId, identityKey, signedPreKey, oneTimePreKeys }) {
+    return this.request('/api/v1/auth/register', {
+      method: 'POST',
+      auth: false,
+      body: { accountId, deviceId, identityKey, signedPreKey, oneTimePreKeys },
+    });
+  }
+
+  tokenChallenge({ accountId, deviceId, timestamp, signature }) {
+    return this.request('/api/v1/auth/token', {
+      method: 'POST',
+      auth: false,
+      body: { accountId, deviceId, timestamp, signature },
+    });
+  }
+
+  firebaseLogin({ idToken, deviceId, identityKey, signedPreKey, oneTimePreKeys, deviceProof, rotateKey }) {
+    return this.request('/api/v1/auth/firebase', {
+      method: 'POST',
+      auth: false,
+      body: {
+        idToken,
+        deviceId,
+        identityKey,
+        signedPreKey,
+        oneTimePreKeys,
+        deviceProof: { signature: deviceProof },
+        platform: 'web',
+        rotateKey: Boolean(rotateKey),
+      },
+    });
+  }
+
+  me() {
+    return this.request('/api/v1/auth/me');
+  }
+
+  // --- keys --------------------------------------------------------------
+
+  uploadPreKeys(prekeys) {
+    return this.request('/api/v1/keys/prekeys', { method: 'POST', body: { prekeys } });
+  }
+
+  recipientDevices(accountId) {
+    return this.request(`/api/v1/keys/devices/${encodeURIComponent(accountId)}`);
+  }
+
+  bundle(accountId, deviceId) {
+    return this.request(
+      `/api/v1/keys/bundle/${encodeURIComponent(accountId)}/${encodeURIComponent(deviceId)}`,
+    );
+  }
+
+  // --- directory + profile ----------------------------------------------
+
+  directory(limit = 100, after = null) {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (after) query.set('after', after);
+    return this.request(`/api/v1/directory?${query.toString()}`);
+  }
+
+  entry(accountId) {
+    return this.request(`/api/v1/directory/${encodeURIComponent(accountId)}`);
+  }
+
+  profile() {
+    return this.request('/api/v1/profile');
+  }
+
+  updateProfile(patch) {
+    return this.request('/api/v1/profile', { method: 'PATCH', body: patch });
+  }
+}
