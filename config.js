@@ -16,7 +16,7 @@ window.PCHAT_CONFIG = {
   // Firebase web config (public, safe in the repo: it identifies the project,
   // it is not a credential). This is the real P-Chat project.
   firebase: {
-    apiKey: 'AIzaSYAZELFJ-tOSBXhMQ5cc2UeAkuVDb9XFObg',
+    apiKey: 'AIzaSyAZELFJ-tOSBXhMQ5cc2UeAkuVDb9XFObg',
     authDomain: 'p-chat-1d4b0.firebaseapp.com',
     projectId: 'p-chat-1d4b0',
     storageBucket: 'p-chat-1d4b0.firebasestorage.app',
