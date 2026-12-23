@@ -920,10 +920,15 @@ async function saveProfile() {
 
 function wireEvents() {
   $('btn-google').addEventListener('click', () => void signInWithGoogle());
-  $('form-dev').addEventListener('submit', (event) => {
-    event.preventDefault();
-    void signInWithDevAccount($('dev-name').value);
-  });
+  // The local development login only exists in the DOM when the build asks for
+  // it (see boot). Live builds have no such form at all.
+  const devForm = $('form-dev');
+  if (devForm) {
+    devForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void signInWithDevAccount($('dev-name').value);
+    });
+  }
 
   $('btn-refresh').addEventListener('click', () => {
     announce('Refreshing the list of people');
@@ -984,8 +989,16 @@ async function boot() {
   sounds.preload();
   wireEvents();
 
-  const devPanel = $('dev-login');
-  if (devPanel) devPanel.hidden = cfg.enableDevLogin === false;
+  // Local development login: cloned into the page only when config.js asks for
+  // it. On the live site the element never exists, so there is nothing to
+  // unhide and nothing in the DOM for a stranger to find.
+  const devTemplate = $('dev-login-template');
+  if (devTemplate && cfg.enableDevLogin === true) {
+    const fragment = devTemplate.content.cloneNode(true);
+    devTemplate.parentElement.insertBefore(fragment, devTemplate);
+    const devPanel = $('dev-login');
+    if (devPanel) devPanel.hidden = false;
+  }
 
   const configCheck = validateFirebaseConfig();
   if (configCheck.ok) {
