@@ -987,7 +987,6 @@ async function boot() {
 
   sounds.setEnabled(store.getPrefs().sounds !== false);
   sounds.preload();
-  wireEvents();
 
   // Local development login: cloned into the page only when config.js asks for
   // it. On the live site the element never exists, so there is nothing to
@@ -999,6 +998,11 @@ async function boot() {
     const devPanel = $('dev-login');
     if (devPanel) devPanel.hidden = false;
   }
+
+  // Wired after the local login exists, so its submit handler is attached in
+  // the same pass as every other control.
+  wireEvents();
+
 
   const configCheck = validateFirebaseConfig();
   if (configCheck.ok) {
