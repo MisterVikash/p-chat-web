@@ -34,6 +34,10 @@
           or use the local development login below.
         </p>
 
+        <!-- Local development login. Not in the live DOM: it lives in a
+             template and is only cloned in when config.js sets
+             enableDevLogin: true (local builds and tests). -->
+        <template id="dev-login-template">
         <details id="dev-login" class="panel">
           <summary>Local development login (no Google account)</summary>
           <form id="form-dev" novalidate>
@@ -49,6 +53,7 @@
             account on that server.
           </p>
         </details>
+        </template>
       </section>
 
       <!-- -------------------------------------------------------- chat list -->

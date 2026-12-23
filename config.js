@@ -26,5 +26,5 @@ window.PCHAT_CONFIG = {
 
   // Show the "local development login" panel on the sign-in screen.
   // Turn this off for a build that real users get.
-  enableDevLogin: true,
+  enableDevLogin: false,
 };
