@@ -1,0 +1,30 @@
+// P-Chat web client configuration.
+//
+// Everything in this file is public. It identifies the backend and the Firebase
+// project; it holds no secret. The service account key never comes near this
+// file or this folder.
+//
+// Fill in the Firebase web config after creating the Firebase project and
+// enabling Google sign-in (Firebase console > Project settings > Your apps >
+// Web app > SDK setup and configuration). Until apiKey is filled in, the app
+// uses the local development login instead, which only works against a server
+// running with AUTH_MODE=dual.
+window.PCHAT_CONFIG = {
+  // Base URL of the Pixel Chat server, no trailing slash.
+  serverUrl: 'https://pixelchat-server.go.altare.global',
+
+  // Firebase web config (public, safe in the repo: it identifies the project,
+  // it is not a credential). This is the real P-Chat project.
+  firebase: {
+    apiKey: 'AIzaSYAZELFJ-tOSBXhMQ5cc2UeAkuVDb9XFObg',
+    authDomain: 'p-chat-1d4b0.firebaseapp.com',
+    projectId: 'p-chat-1d4b0',
+    storageBucket: 'p-chat-1d4b0.firebasestorage.app',
+    messagingSenderId: '299082594454',
+    appId: '1:299082594454:web:f0a631020243b7772d2ab7',
+  },
+
+  // Show the "local development login" panel on the sign-in screen.
+  // Turn this off for a build that real users get.
+  enableDevLogin: true,
+};

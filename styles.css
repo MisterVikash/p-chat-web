@@ -1,0 +1,390 @@
+/*
+  P-Chat web client styles.
+
+  Design rules that are not negotiable, because the app is for blind and
+  low-vision users:
+    - dark, high contrast (text #f4f6f8 on #0f1115 is about 15:1)
+    - every control is at least 48px tall, so it is easy to hit by touch
+    - a 3px focus ring that never disappears
+    - no animation, no movement, nothing that changes without an announcement
+*/
+
+:root {
+  color-scheme: dark;
+  --bg: #0f1115;
+  --surface: #171a21;
+  --surface-2: #1f242e;
+  --border: #3a4150;
+  --text: #f4f6f8;
+  --muted: #c3c9d4;
+  --accent: #7cc4ff;
+  --accent-ink: #06121c;
+  --focus: #ffd54a;
+  --danger: #ff9c9c;
+  --danger-bg: #3a1414;
+  --ok: #9fe6a0;
+  --radius: 10px;
+  --tap: 48px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  font-size: 18px;
+  line-height: 1.5;
+}
+
+main {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 1rem 1rem 4rem;
+}
+
+h1 {
+  font-size: 1.6rem;
+  margin: 0 0 0.5rem;
+}
+
+h1:focus {
+  outline: none;
+}
+
+p {
+  margin: 0 0 0.75rem;
+}
+
+code {
+  background: var(--surface-2);
+  padding: 0.05rem 0.3rem;
+  border-radius: 4px;
+  font-size: 0.95em;
+}
+
+/* ------------------------------------------------------------- utilities --- */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skip-link {
+  position: absolute;
+  left: -999px;
+  top: 0;
+  background: var(--focus);
+  color: #000;
+  padding: 0.75rem 1rem;
+  z-index: 10;
+  font-weight: 700;
+}
+
+.skip-link:focus {
+  left: 0;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.lede {
+  color: var(--muted);
+  max-width: 40rem;
+}
+
+.note,
+.hint {
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.status {
+  color: var(--muted);
+  font-size: 0.95rem;
+  min-height: 1.4em;
+  margin: 0 0 0.75rem;
+}
+
+.alert {
+  margin: 0 0 1rem;
+  padding: 0.9rem 1rem;
+  border: 2px solid var(--danger);
+  background: var(--danger-bg);
+  color: var(--text);
+  border-radius: var(--radius);
+}
+
+.panel {
+  margin: 1.5rem 0;
+  padding: 0.75rem 1rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.panel > summary {
+  cursor: pointer;
+  min-height: var(--tap);
+  display: flex;
+  align-items: center;
+  font-weight: 600;
+}
+
+/* --------------------------------------------------------------- controls --- */
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+button {
+  min-height: var(--tap);
+  padding: 0.6rem 1.1rem;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+button:hover {
+  border-color: var(--accent);
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+button.primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+
+input,
+select,
+textarea {
+  width: 100%;
+  min-height: var(--tap);
+  padding: 0.55rem 0.7rem;
+}
+
+textarea {
+  resize: vertical;
+}
+
+input[type="checkbox"] {
+  width: 1.4rem;
+  height: 1.4rem;
+  min-height: 1.4rem;
+  margin: 0.2rem 0.6rem 0.2rem 0;
+  accent-color: var(--accent);
+}
+
+.field {
+  margin: 0 0 1rem;
+}
+
+.field label {
+  display: block;
+  margin-bottom: 0.3rem;
+  font-weight: 600;
+}
+
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.2rem;
+  margin: 0 0 1rem;
+  min-height: var(--tap);
+}
+
+.check label {
+  padding-top: 0.25rem;
+}
+
+/* ------------------------------------------------------------------ views --- */
+
+.view[hidden] {
+  display: none;
+}
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.topbar-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.chat-heading {
+  flex: 1 1 auto;
+}
+
+.chat-heading h1 {
+  margin: 0;
+}
+
+/* -------------------------------------------------------------- chat list --- */
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.peer {
+  width: 100%;
+  min-height: 64px;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  text-align: left;
+  padding: 0.75rem 1rem;
+}
+
+.peer-name {
+  font-weight: 700;
+  flex: 1 1 auto;
+}
+
+.peer-meta {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.badge {
+  min-width: 1.8rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+  text-align: center;
+}
+
+/* ------------------------------------------------------------------- chat --- */
+
+.log {
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0.5rem;
+  min-height: 40vh;
+  max-height: 55vh;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.msg {
+  display: flex;
+  flex-direction: column;
+  max-width: 85%;
+}
+
+.msg.out {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+
+.msg.in {
+  align-self: flex-start;
+  align-items: flex-start;
+}
+
+.bubble {
+  margin: 0;
+  padding: 0.6rem 0.9rem;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.msg.out .bubble {
+  background: #123148;
+  border-color: #1d4d6e;
+}
+
+.msg-meta {
+  margin: 0.15rem 0 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.ticks {
+  font-family: ui-monospace, monospace;
+}
+
+.ticks-read {
+  color: var(--accent);
+}
+
+.ticks-failed {
+  color: var(--danger);
+}
+
+.composer {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-end;
+}
+
+.composer .field {
+  flex: 1 1 auto;
+  margin: 0;
+}
+
+.composer button {
+  min-height: var(--tap);
+}
+
+@media (max-width: 30rem) {
+  .composer {
+    flex-wrap: wrap;
+  }
+
+  .composer button {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

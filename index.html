@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>P-Chat</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to main content</a>
+
+    <!-- One live region for the whole app. Every state change that a sighted
+         user would notice visually is announced here. -->
+    <div id="live" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+    <div id="alert" class="alert" role="alert" hidden></div>
+
+    <main id="main" tabindex="-1">
+      <!-- ---------------------------------------------------------- sign in -->
+      <section id="view-signin" class="view" aria-labelledby="signin-title">
+        <h1 id="signin-title" tabindex="-1">Sign in to P-Chat</h1>
+        <p class="lede">
+          P-Chat is a private messenger. Messages are encrypted on this device. The server only passes
+          them on and cannot read them.
+        </p>
+
+        <div id="firebase-block" hidden>
+          <button id="btn-google" class="primary" type="button">Sign in with Google</button>
+        </div>
+
+        <p id="firebase-missing" class="note" hidden>
+          Google sign-in is not configured yet. Put the Firebase web config into <code>config.js</code>,
+          or use the local development login below.
+        </p>
+
+        <details id="dev-login" class="panel">
+          <summary>Local development login (no Google account)</summary>
+          <form id="form-dev" novalidate>
+            <div class="field">
+              <label for="dev-name">Display name</label>
+              <input id="dev-name" name="dev-name" type="text" maxlength="64" autocomplete="nickname" required />
+              <p class="hint">Other people see this name in their chat list.</p>
+            </div>
+            <button type="submit" class="primary">Create a local test account</button>
+          </form>
+          <p class="note">
+            Works only while the server runs with <code>AUTH_MODE=dual</code>. It creates a throwaway
+            account on that server.
+          </p>
+        </details>
+      </section>
+
+      <!-- -------------------------------------------------------- chat list -->
+      <section id="view-list" class="view" hidden aria-labelledby="list-title">
+        <div class="topbar">
+          <h1 id="list-title" tabindex="-1">Chats</h1>
+          <div class="topbar-actions">
+            <button id="btn-refresh" type="button">Refresh</button>
+            <button id="btn-signout" type="button">Sign out</button>
+          </div>
+        </div>
+
+        <p id="conn-status" class="status">Connecting…</p>
+
+        <div class="field">
+          <label for="search">Search people by name</label>
+          <input id="search" type="search" autocomplete="off" placeholder="Type a name" />
+        </div>
+
+        <p id="list-empty" class="note" hidden>Nobody else has signed in yet.</p>
+        <ul id="chat-list" class="list"></ul>
+
+        <details id="profile-panel" class="panel">
+          <summary>Your profile and privacy</summary>
+          <form id="form-profile" novalidate>
+            <div class="field">
+              <label for="profile-name">Display name</label>
+              <input id="profile-name" type="text" maxlength="64" autocomplete="nickname" />
+            </div>
+
+            <div class="check">
+              <input id="profile-show-last-seen" type="checkbox" />
+              <label for="profile-show-last-seen">Show when I am online and when I was last seen</label>
+            </div>
+
+            <div class="field">
+              <label for="profile-gender">Gender</label>
+              <select id="profile-gender">
+                <option value="">Not set</option>
+                <option value="male">Male</option>
+                <option value="female">Female</option>
+                <option value="other">Other</option>
+                <option value="undisclosed">Prefer not to say</option>
+              </select>
+            </div>
+            <div class="check">
+              <input id="profile-show-gender" type="checkbox" />
+              <label for="profile-show-gender">Show my gender to other people</label>
+            </div>
+
+            <div class="field">
+              <label for="profile-dob">Date of birth, year dash month dash day</label>
+              <input id="profile-dob" type="text" inputmode="numeric" placeholder="2006-10-11" autocomplete="bday" />
+              <p class="hint">For example 2006-10-11. Leave empty to remove it.</p>
+            </div>
+            <div class="check">
+              <input id="profile-show-dob" type="checkbox" />
+              <label for="profile-show-dob">Show my date of birth to other people</label>
+            </div>
+
+            <div class="check">
+              <input id="pref-sounds" type="checkbox" />
+              <label for="pref-sounds">Play message sounds</label>
+            </div>
+
+            <button type="submit" class="primary">Save profile</button>
+            <p id="profile-status" class="status" role="status"></p>
+          </form>
+        </details>
+      </section>
+
+      <!-- ------------------------------------------------------------- chat -->
+      <section id="view-chat" class="view" hidden aria-labelledby="chat-title">
+        <div class="topbar">
+          <button id="btn-back" type="button">Back to chats</button>
+          <div class="chat-heading">
+            <h1 id="chat-title" tabindex="-1">Chat</h1>
+            <p id="chat-presence" class="status"></p>
+          </div>
+        </div>
+
+        <ol
+          id="log"
+          class="log"
+          role="log"
+          aria-live="off"
+          aria-label="Messages"
+          tabindex="0"
+        ></ol>
+
+        <form id="form-send" class="composer" novalidate>
+          <div class="field">
+            <label for="composer">Message</label>
+            <textarea id="composer" rows="2" placeholder="Type a message"></textarea>
+            <p class="hint">Enter sends. Shift and Enter starts a new line. Escape goes back to the chat list.</p>
+          </div>
+          <button id="btn-send" type="submit" class="primary">Send</button>
+        </form>
+      </section>
+    </main>
+
+    <script src="config.js"></script>
+    <script type="module" src="js/app.js"></script>
+  </body>
+</html>
