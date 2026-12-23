@@ -218,7 +218,7 @@ function canonicalHeader(header) {
  *
  * @returns {{ payload: string, iv: string, baseId: string }}
  */
-export async function sealMessage({ device, bundle, recipientAccountId, recipientDeviceId, baseId, text, sentAt }) {
+export async function sealMessage({ device, bundle, recipientAccountId, recipientDeviceId, baseId, text, sentAt, media }) {
   if (!bundle || !bundle.signedPreKey || !bundle.signedPreKey.key) {
     throw new Error('Recipient key bundle is incomplete');
   }
@@ -247,7 +247,13 @@ export async function sealMessage({ device, bundle, recipientAccountId, recipien
     iv: toBase64(iv),
   };
 
-  const plaintext = textEncoder.encode(JSON.stringify({ text, sentAt, from: device.accountId, fromDevice: device.deviceId }));
+  // A voice or video message carries a descriptor next to the text: the
+  // media id, the content key and the IV. All of it sits inside the encrypted
+  // payload, so the server sees none of it, and the GCM tag covers it, so it
+  // cannot be swapped without the recipient noticing.
+  const plaintext = textEncoder.encode(
+    JSON.stringify({ text, sentAt, from: device.accountId, fromDevice: device.deviceId, media: media ?? null }),
+  );
   header.ct = toBase64(await aesGcmEncrypt(key, iv, plaintext));
   header.sig = await signEd25519(device.identity.privateKey, canonicalHeader(header));
 
@@ -332,7 +338,12 @@ export async function openMessage({ payload, device, pinLookup }) {
     throw new DecryptError(DECRYPT_ERROR.CORRUPT, 'Decrypted payload is not JSON');
   }
 
-  return { header, text: String(body.text ?? ''), sentAt: Number(body.sentAt) || Date.now() };
+  return {
+    header,
+    text: String(body.text ?? ''),
+    media: body.media && typeof body.media === 'object' ? body.media : null,
+    sentAt: Number(body.sentAt) || Date.now(),
+  };
 }
 
 export class DecryptError extends Error {

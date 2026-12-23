@@ -226,7 +226,7 @@ export class Messenger {
    * Seals and queues one text message for every active device of the peer.
    * Returns the local message record the UI should show immediately.
    */
-  async sendText(peerId, text) {
+  async sendText(peerId, text, extra = {}) {
     const baseId = randomId();
     const sentAt = Date.now();
 
@@ -247,6 +247,7 @@ export class Messenger {
         baseId,
         text,
         sentAt,
+        media: extra.media,
       });
       payloads.push({
         deviceId,
@@ -263,6 +264,7 @@ export class Messenger {
       text,
       sentAt,
       state: 'sending',
+      media: extra.media || null,
       envelopeIds: payloads.map((item) => item.messageId),
     };
 
@@ -405,6 +407,7 @@ export class Messenger {
       baseId: opened.header.id,
       messageId,
       text: opened.text,
+      media: opened.media,
       sentAt: opened.sentAt,
     });
   }

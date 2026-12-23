@@ -1,6 +1,7 @@
 import { Api, ApiError } from './api.js';
 import { Messenger } from './connection.js';
 import * as crypto from './crypto.js';
+import * as media from './media.js';
 import { Sounds } from './sounds.js';
 import * as store from './storage.js';
 
@@ -22,9 +23,15 @@ const state = {
   meta: null,
   view: 'signin',
   connection: 'offline',
+  mediaCache: new Map(), // mediaId -> { url, mime, kind, sizeBytes, durationMs }
 };
 
 let messenger = null;
+let recorder = null; // VoiceRecorder while a recording is open
+let pendingVoice = null; // { blob, mimeType, durationMs, url } waiting to be sent
+let pendingVideo = null; // { file, durationMs, url } waiting to be sent
+let playingMediaId = null;
+let recordTimer = null; // interval that updates the recording clock
 let directoryTimer = null;
 let announceTimer = null;
 let lastAnnouncedState = null;
@@ -652,6 +659,8 @@ async function openChat(peerId) {
 }
 
 function closeChat() {
+  void discardPendingMedia();
+  stopPlayback();
   state.currentPeer = null;
   showView('list');
   renderList();
@@ -673,14 +682,20 @@ function renderChat() {
     item.dataset.state = message.state || '';
 
     const who = message.direction === 'out' ? 'You' : name;
+    const summary = mediaSummary(message);
     const spoken = message.direction === 'out'
-      ? `${who}, ${formatTime(message.sentAt)}, ${stateWord(message)}: ${message.text}`
-      : `${who}, ${formatTime(message.sentAt)}: ${message.text}`;
+      ? `${who}, ${formatTime(message.sentAt)}, ${stateWord(message)}: ${summary}`
+      : `${who}, ${formatTime(message.sentAt)}: ${summary}`;
     item.setAttribute('aria-label', spoken);
 
-    const bubble = document.createElement('p');
-    bubble.className = 'bubble';
-    bubble.textContent = message.text;
+    let bubble;
+    if (message.media) {
+      bubble = renderMediaBubble(message, name);
+    } else {
+      bubble = document.createElement('p');
+      bubble.className = 'bubble';
+      bubble.textContent = message.text;
+    }
 
     const meta = document.createElement('p');
     meta.className = 'msg-meta';
@@ -806,6 +821,7 @@ function handleIncomingMessage(message) {
     peerId,
     direction: 'in',
     text: message.text,
+    media: message.media || null,
     sentAt: message.sentAt,
     state: 'received',
     envelopeIds: [message.messageId],
@@ -827,12 +843,16 @@ function handleIncomingMessage(message) {
   if (chatOpen) {
     renderChat();
     markConversationRead(peerId);
-    announce(`${peerName(peerId)} says: ${message.text}`);
+    announce(`${peerName(peerId)} ${message.media ? `sent ${mediaSummary(message)}` : `says: ${message.text}`}`);
   } else {
     const count = (state.unread.get(peerId) || 0) + 1;
     state.unread.set(peerId, count);
     renderList();
-    announce(`New message from ${peerName(peerId)}: ${message.text}`);
+    announce(
+      message.media
+        ? `New ${mediaSummary(message)} from ${peerName(peerId)}`
+        : `New message from ${peerName(peerId)}: ${message.text}`,
+    );
   }
 }
 
@@ -925,6 +945,8 @@ function wireEvents() {
     void sendCurrentMessage();
   });
 
+  wireMediaEvents();
+
   $('composer').addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
@@ -1005,3 +1027,648 @@ async function boot() {
 }
 
 void boot();
+
+// ==========================================================================
+// Voice and video messages
+//
+// Everything here follows one rule: a blind user drives the app with TalkBack,
+// so every state change is either announced in the live region or written where
+// the screen reader reads it on demand, every control is a real button with a
+// label, and nothing is reachable only by touch. The one exception is
+// deliberate: while the microphone is open the app says nothing at all, because
+// anything the speaker plays lands in the recording. Start and stop are marked
+// with a tone instead.
+// ==========================================================================
+
+function formatClock(ms) {
+  const total = Math.max(0, Math.round((Number(ms) || 0) / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
+/** The short spoken name of a media message: "voice message, 5 seconds". */
+function mediaSummary(message) {
+  const descriptor = message && message.media;
+  if (!descriptor) return (message && message.text) || '';
+  const kind = descriptor.kind === 'video' ? 'video message' : 'voice message';
+  const duration = descriptor.durationMs ? `, ${media.formatDuration(descriptor.durationMs)}` : '';
+  return `${kind}${duration}`;
+}
+
+function renderMediaBubble(message, name) {
+  const descriptor = message.media;
+  const isVideo = descriptor.kind === 'video';
+  const kindText = isVideo ? 'video message' : 'voice message';
+  const durationText = descriptor.durationMs ? `, ${media.formatDuration(descriptor.durationMs)}` : '';
+  const fromText = message.direction === 'in' ? ` from ${name}` : '';
+  const playing = playingMediaId === descriptor.id;
+
+  const bubble = document.createElement('div');
+  bubble.className = 'bubble media-bubble';
+
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = `${playing ? 'Pause' : 'Play'} ${kindText}`;
+  button.setAttribute(
+    'aria-label',
+    `${playing ? 'Pause' : 'Play'} ${kindText}${durationText}${fromText}`,
+  );
+  button.setAttribute('aria-pressed', playing ? 'true' : 'false');
+  button.addEventListener('click', () => void playMediaMessage(message));
+
+  const meta = document.createElement('span');
+  meta.className = 'media-meta';
+  meta.setAttribute('aria-hidden', 'true');
+  const size = descriptor.sizeBytes ? media.formatBytes(descriptor.sizeBytes) : '';
+  meta.textContent = [
+    isVideo ? 'Video' : 'Voice',
+    descriptor.durationMs ? formatClock(descriptor.durationMs) : 'length unknown',
+    size,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  bubble.append(button, meta);
+  if (message.text) {
+    const caption = document.createElement('span');
+    caption.className = 'media-caption';
+    caption.textContent = message.text;
+    bubble.append(caption);
+  }
+  return bubble;
+}
+
+// ------------------------------------------------------------- recording ---
+
+function setRecordStatus(text, { live = true } = {}) {
+  const element = $('recorder-status');
+  if (!element) return;
+  element.setAttribute('aria-live', live ? 'polite' : 'off');
+  element.textContent = text;
+}
+
+function setRecordButtonState(recording) {
+  const button = $('btn-record');
+  button.setAttribute('aria-pressed', recording ? 'true' : 'false');
+  button.textContent = recording ? 'Stop recording' : 'Record voice message';
+}
+
+function startRecordTimer() {
+  const tick = () => {
+    if (!recorder || !recorder.startedAt) return;
+    $('recorder-time').textContent = formatClock(Date.now() - recorder.startedAt);
+  };
+  tick();
+  recordTimer = setInterval(tick, 500);
+}
+
+function stopRecordTimer() {
+  if (recordTimer) clearInterval(recordTimer);
+  recordTimer = null;
+}
+
+async function beginRecording(mode) {
+  if (!state.currentPeer) {
+    announce('Open a chat before recording');
+    return;
+  }
+  if (!messenger || messenger.state !== 'online') {
+    const message = 'Not connected right now. A voice message needs the connection.';
+    showAlert(message);
+    announce(message);
+    return;
+  }
+  if (!media.recordingSupported()) {
+    const message = 'This browser cannot record audio. Try Chrome on Android or a desktop browser.';
+    showAlert(message);
+    announce(message);
+    return;
+  }
+  if (recorder) return;
+
+  clearPendingVoice();
+  recorder = new media.VoiceRecorder();
+  $('recorder-panel').hidden = false;
+  $('rec-audio').hidden = true;
+  $('btn-rec-stop').disabled = true;
+  $('btn-rec-send').disabled = true;
+  $('btn-rec-play').disabled = true;
+  setRecordButtonState(true);
+
+  // A spoken warning before the microphone opens. The pause after it is what
+  // keeps the screen reader's voice out of the file: the microphone does not
+  // open until the sentence has had time to finish.
+  setRecordStatus(
+    mode === 'hold'
+      ? 'Starting the microphone. Keep holding the button and speak.'
+      : 'Starting the microphone in one second. The app will beep, then record.',
+  );
+
+  try {
+    if (mode !== 'hold') {
+      await new Promise((resolve) => setTimeout(resolve, 1400));
+    }
+    if (!recorder) return;
+    await recorder.start({
+      onAutoStop: () => {
+        setRecordStatus('Recording stopped at the ten minute limit.', { live: true });
+        void finishRecording({ auto: true });
+      },
+    });
+  } catch (err) {
+    const reason = err && err.name === 'NotAllowedError'
+      ? 'Microphone permission was refused. Allow the microphone for this site, then try again.'
+      : `The microphone could not be opened: ${(err && err.message) || 'unknown error'}`;
+    showAlert(reason);
+    announce(reason);
+    await cancelRecording();
+    return;
+  }
+
+  // From here until stop the app stays silent on purpose.
+  setRecordStatus('Recording. Nothing is announced until you stop.', { live: false });
+  $('recorder-time').textContent = '0:00';
+  startRecordTimer();
+  $('btn-rec-stop').disabled = false;
+  $('btn-rec-cancel').disabled = false;
+  $('btn-rec-send').disabled = true;
+  $('btn-rec-play').disabled = true;
+}
+
+async function finishRecording({ auto = false } = {}) {
+  if (!recorder) return;
+  stopRecordTimer();
+  const result = await recorder.stop();
+  recorder = null;
+  setRecordButtonState(false);
+  $('btn-rec-stop').disabled = true;
+
+  if (!result) {
+    setRecordStatus('Recording cancelled.', { live: true });
+    return;
+  }
+  if (result.durationMs < 400) {
+    setRecordStatus('That was too short to send. Press Record voice message to try again.', { live: true });
+    announce('Recording too short to send');
+    return;
+  }
+
+  pendingVoice = { ...result, url: URL.createObjectURL(result.blob) };
+  $('rec-audio').src = pendingVoice.url;
+  $('rec-audio').hidden = false;
+  $('btn-rec-play').disabled = false;
+  $('btn-rec-send').disabled = false;
+  $('btn-rec-cancel').disabled = false;
+
+  const sizeText = media.formatBytes(result.blob.size);
+  const warning = media.uploadTimeWarning(result.blob.size);
+  const summary = `Voice message recorded, ${media.formatDuration(result.durationMs)}, ${sizeText}. On a slow mobile connection it takes ${warning} to send. Press Play preview to listen, Send voice message to send it, or Cancel recording to delete it.${auto ? '' : ''}`;
+  setRecordStatus(summary, { live: true });
+  announce(summary);
+  $('btn-rec-send').focus();
+}
+
+async function cancelRecording() {
+  stopRecordTimer();
+  if (recorder) {
+    await recorder.cancel();
+    recorder = null;
+  }
+  clearPendingVoice();
+  setRecordButtonState(false);
+  setRecordStatus('Recording cancelled. Nothing was sent.', { live: true });
+  announce('Recording cancelled. Nothing was sent.');
+  $('btn-record').focus();
+}
+
+function clearPendingVoice() {
+  if (pendingVoice && pendingVoice.url) URL.revokeObjectURL(pendingVoice.url);
+  pendingVoice = null;
+  const audio = $('rec-audio');
+  if (audio) {
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.hidden = true;
+  }
+  const panel = $('recorder-panel');
+  if (panel) panel.hidden = true;
+  const time = $('recorder-time');
+  if (time) time.textContent = '';
+  const stop = $('btn-rec-stop');
+  if (stop) stop.disabled = false;
+  const send = $('btn-rec-send');
+  if (send) send.disabled = false;
+  const play = $('btn-rec-play');
+  if (play) {
+    play.disabled = false;
+    play.textContent = 'Play preview';
+  }
+}
+
+function toggleRecordingByTap() {
+  if (!recorder) {
+    void beginRecording('tap');
+    return;
+  }
+  if (recorder.isRecording) {
+    void finishRecording();
+    return;
+  }
+  // Pressed again while the microphone is still opening: treat it as a cancel
+  // rather than leaving the button in a state that does nothing.
+  void cancelRecording();
+}
+
+// ------------------------------------------------------------------ video ---
+
+function openVideoPicker(source) {
+  if (!state.currentPeer) {
+    announce('Open a chat before sending a video');
+    return;
+  }
+  if (!messenger || messenger.state !== 'online') {
+    const message = 'Not connected right now. A video message needs the connection.';
+    showAlert(message);
+    announce(message);
+    return;
+  }
+  const input = source === 'gallery' ? $('video-input-gallery') : $('video-input');
+  input.value = '';
+  input.click();
+}
+
+async function handleVideoChosen(event) {
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+
+  const limit = media.MEDIA_LIMITS.video;
+  if (file.size > limit) {
+    const message = `That video is ${media.formatBytes(file.size)}. The limit for a video message is ${media.formatBytes(limit)}. Record a shorter one, or choose a smaller file.`;
+    showAlert(message);
+    announce(message);
+    return;
+  }
+
+  clearPendingVideo();
+  const durationMs = await media.readVideoDuration(file);
+  pendingVideo = { file, durationMs, url: URL.createObjectURL(file) };
+  $('video-preview').src = pendingVideo.url;
+  $('video-panel').hidden = false;
+
+  const warning = `Video, ${media.formatBytes(file.size)}${durationMs ? `, ${media.formatDuration(durationMs)} long` : ''}. On a slow mobile connection it takes ${media.uploadTimeWarning(file.size)} to send. Press Send video message to send it, or Cancel video to drop it.`;
+  $('video-status').textContent = warning;
+  announce(warning);
+  $('btn-video-send').focus();
+}
+
+function clearPendingVideo() {
+  if (pendingVideo && pendingVideo.url) URL.revokeObjectURL(pendingVideo.url);
+  pendingVideo = null;
+  const preview = $('video-preview');
+  if (preview) {
+    preview.pause();
+    preview.removeAttribute('src');
+  }
+  const panel = $('video-panel');
+  if (panel) panel.hidden = true;
+  const status = $('video-status');
+  if (status) status.textContent = '';
+}
+
+function cancelVideo() {
+  clearPendingVideo();
+  announce('Video cancelled. Nothing was sent.');
+  $('btn-video').focus();
+}
+
+// ---------------------------------------------------------------- sending ---
+
+function showUpload(label) {
+  $('upload-wrap').hidden = false;
+  $('upload-label').textContent = label;
+  $('upload-progress').value = 0;
+}
+
+function setUploadProgress(percent, label) {
+  const bar = $('upload-progress');
+  if (bar) bar.value = Math.max(0, Math.min(100, Math.round(percent)));
+  if (label) $('upload-label').textContent = label;
+}
+
+function hideUpload() {
+  $('upload-wrap').hidden = true;
+  $('upload-progress').value = 0;
+}
+
+/**
+ * Encrypts, uploads and sends one media message. Returns true when it went out,
+ * so the caller knows whether to keep the recording for a retry.
+ */
+async function uploadAndSend({ kind, blob, mimeType, durationMs }) {
+  const peerId = state.currentPeer;
+  if (!peerId) return false;
+  if (!messenger || messenger.state !== 'online') {
+    const message = 'Not connected right now. Nothing was sent.';
+    showAlert(message);
+    announce(message);
+    return false;
+  }
+
+  const label = kind === 'video' ? 'video message' : 'voice message';
+  const limit = media.MEDIA_LIMITS[kind];
+  if (blob.size > limit) {
+    const message = `That ${label} is ${media.formatBytes(blob.size)}; the limit is ${media.formatBytes(limit)}.`;
+    showAlert(message);
+    announce(message);
+    return false;
+  }
+
+  try {
+    showUpload(`Encrypting the ${label} on this device`);
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const sealed = await media.sealBlob(bytes);
+
+    const sizeText = media.formatBytes(sealed.ciphertext.length);
+    showUpload(`Uploading the ${label}, ${sizeText}`);
+    announce(`Uploading the ${label}, ${sizeText}.`);
+
+    let lastAnnounced = 0;
+    const uploaded = await media.uploadMedia({
+      serverUrl: cfg.serverUrl || '',
+      token: api.token,
+      kind,
+      recipients: [peerId],
+      ciphertext: sealed.ciphertext,
+      onProgress: (percent) => {
+        setUploadProgress(percent);
+        // Announce twice, not sixty times: halfway and done.
+        if (percent >= 50 && lastAnnounced < 50) {
+          lastAnnounced = 50;
+          announce(`Upload half done, ${sizeText} total.`);
+        }
+      },
+    });
+
+    const descriptor = {
+      id: uploaded.mediaId,
+      key: sealed.mediaKey,
+      iv: sealed.mediaIv,
+      kind,
+      mime: mimeType || (kind === 'video' ? 'video/mp4' : 'audio/webm'),
+      sizeBytes: uploaded.sizeBytes || sealed.ciphertext.length,
+      durationMs: Math.round(durationMs || 0),
+    };
+
+    const message = await messenger.sendText(peerId, '', { media: descriptor });
+    addMessageToChat(peerId, message);
+    // Keep our own copy, so playing it back needs no download.
+    state.mediaCache.set(descriptor.id, { url: URL.createObjectURL(blob), mime: descriptor.mime });
+    renderChat();
+    hideUpload();
+    sounds.play('message_send');
+    const done = `${label[0].toUpperCase()}${label.slice(1)} sent${durationMs ? `, ${media.formatDuration(durationMs)}` : ''}.`;
+    announce(done);
+    return true;
+  } catch (err) {
+    hideUpload();
+    const message = media.mediaErrorMessage(err, kind);
+    showAlert(`${message} Press Send again to retry.`);
+    announce(`${message} Press Send again to retry.`);
+    return false;
+  }
+}
+
+async function sendPendingVoice() {
+  if (!pendingVoice) {
+    announce('Record a voice message first');
+    return;
+  }
+  $('btn-rec-send').disabled = true;
+  setRecordStatus('Sending the voice message.', { live: true });
+  const ok = await uploadAndSend({
+    kind: 'voice',
+    blob: pendingVoice.blob,
+    mimeType: pendingVoice.mimeType,
+    durationMs: pendingVoice.durationMs,
+  });
+  if (ok) {
+    clearPendingVoice();
+    setRecordStatus('Voice message sent.', { live: true });
+    $('btn-record').focus();
+  } else {
+    $('btn-rec-send').disabled = false;
+    setRecordStatus('The voice message was not sent. Press Send voice message to try again.', { live: true });
+  }
+}
+
+async function sendPendingVideo() {
+  if (!pendingVideo) {
+    announce('Choose a video first');
+    return;
+  }
+  $('btn-video-send').disabled = true;
+  $('video-status').textContent = 'Sending the video message.';
+  const ok = await uploadAndSend({
+    kind: 'video',
+    blob: pendingVideo.file,
+    mimeType: pendingVideo.file.type || 'video/mp4',
+    durationMs: pendingVideo.durationMs,
+  });
+  $('btn-video-send').disabled = false;
+  if (ok) {
+    clearPendingVideo();
+    announce('Video message sent.');
+    $('btn-video').focus();
+  } else {
+    $('video-status').textContent = 'The video was not sent. Press Send video message to try again.';
+  }
+}
+
+// --------------------------------------------------------------- playback ---
+
+function setPlayerStatus(text) {
+  const element = $('player-status');
+  if (element) element.textContent = text;
+}
+
+function stopPlayback() {
+  for (const id of ['player-audio', 'player-video']) {
+    const element = $(id);
+    if (!element) continue;
+    element.pause();
+    element.hidden = true;
+    element.removeAttribute('src');
+  }
+  playingMediaId = null;
+  const bar = $('player-bar');
+  if (bar) bar.hidden = true;
+  setPlayerStatus('');
+  if (state.currentPeer && state.view === 'chat') renderChat();
+}
+
+async function playMediaMessage(message) {
+  const descriptor = message && message.media;
+  if (!descriptor) return;
+
+  if (playingMediaId === descriptor.id) {
+    stopPlayback();
+    announce('Stopped');
+    return;
+  }
+
+  const summary = mediaSummary(message);
+  const who = message.direction === 'in' ? peerName(message.peerId) : 'you';
+
+  let cached = state.mediaCache.get(descriptor.id);
+  if (!cached) {
+    announce(`Downloading the ${summary}`);
+    setPlayerStatus(`Downloading the ${summary}…`);
+    try {
+      const ciphertext = await media.downloadMedia({
+        serverUrl: cfg.serverUrl || '',
+        token: api.token,
+        mediaId: descriptor.id,
+      });
+      const blob = await media.openBlob(ciphertext, descriptor.key, descriptor.iv, descriptor.mime);
+      cached = { url: URL.createObjectURL(blob), mime: descriptor.mime };
+      state.mediaCache.set(descriptor.id, cached);
+    } catch (err) {
+      const failure = `The ${summary} could not be played: ${(err && err.message) || 'unknown error'}`;
+      showAlert(failure);
+      announce(failure);
+      setPlayerStatus(failure);
+      return;
+    }
+  }
+
+  const isVideo = descriptor.kind === 'video';
+  const element = isVideo ? $('player-video') : $('player-audio');
+  const other = isVideo ? $('player-audio') : $('player-video');
+  other.pause();
+  other.hidden = true;
+  other.removeAttribute('src');
+
+  element.src = cached.url;
+  element.hidden = false;
+  $('player-bar').hidden = false;
+  playingMediaId = descriptor.id;
+  setPlayerStatus(`Playing the ${summary} from ${who}. The player controls are just below.`);
+
+  element.onended = () => {
+    playingMediaId = null;
+    announce(`The ${summary} finished`);
+    setPlayerStatus(`The ${summary} finished. Press Play again to listen once more.`);
+    renderChat();
+  };
+
+  try {
+    await element.play();
+    announce(`Playing the ${summary}`);
+  } catch {
+    // Autoplay can be blocked; the controls are visible and focusable.
+    announce(`The ${summary} is ready. Use the player controls to play it.`);
+  }
+  renderChat();
+}
+
+// ------------------------------------------------------------------ wiring ---
+
+function wireMediaEvents() {
+  const recordButton = $('btn-record');
+  let pointer = null; // { holdTimer, holding }
+  let lastPointerAt = 0;
+
+  const HOLD_DELAY_MS = 300;
+
+  recordButton.addEventListener('pointerdown', (event) => {
+    if (event.button !== undefined && event.button !== 0) return;
+    pointer = { holding: false, holdTimer: null };
+    pointer.holdTimer = setTimeout(() => {
+      if (!pointer) return;
+      pointer.holding = true;
+      void beginRecording('hold');
+    }, HOLD_DELAY_MS);
+  });
+
+  const endPointer = () => {
+    if (!pointer) return;
+    clearTimeout(pointer.holdTimer);
+    const wasHolding = pointer.holding;
+    pointer = null;
+    lastPointerAt = Date.now();
+    if (wasHolding) void finishRecording();
+    else toggleRecordingByTap();
+  };
+
+  recordButton.addEventListener('pointerup', endPointer);
+  recordButton.addEventListener('pointercancel', () => {
+    if (!pointer) return;
+    clearTimeout(pointer.holdTimer);
+    const wasHolding = pointer.holding;
+    pointer = null;
+    lastPointerAt = Date.now();
+    if (wasHolding) void finishRecording();
+  });
+
+  // Keyboard (Enter/Space) and a screen reader's double tap both arrive here
+  // without a pointer sequence, so they fall through to the tap behaviour.
+  recordButton.addEventListener('click', (event) => {
+    if (Date.now() - lastPointerAt < 800) {
+      event.preventDefault();
+      return;
+    }
+    toggleRecordingByTap();
+  });
+
+  $('btn-rec-stop').addEventListener('click', () => void finishRecording());
+  $('btn-rec-cancel').addEventListener('click', () => void cancelRecording());
+
+  $('btn-rec-play').addEventListener('click', () => {
+    const audio = $('rec-audio');
+    if (!pendingVoice) return;
+    if (!audio.paused) {
+      audio.pause();
+      $('btn-rec-play').textContent = 'Play preview';
+      announce('Preview paused');
+      return;
+    }
+    void audio
+      .play()
+      .then(() => {
+        $('btn-rec-play').textContent = 'Pause preview';
+        announce(`Playing your recording, ${media.formatDuration(pendingVoice.durationMs)}`);
+      })
+      .catch(() => announce('The preview could not play in this browser'));
+  });
+
+  $('btn-rec-send').addEventListener('click', () => void sendPendingVoice());
+
+  $('btn-video').addEventListener('click', () => openVideoPicker('camera'));
+  $('btn-video-gallery').addEventListener('click', () => openVideoPicker('gallery'));
+  $('video-input').addEventListener('change', (event) => void handleVideoChosen(event));
+  $('video-input-gallery').addEventListener('change', (event) => void handleVideoChosen(event));
+  $('btn-video-send').addEventListener('click', () => void sendPendingVideo());
+  $('btn-video-cancel').addEventListener('click', () => cancelVideo());
+
+  for (const id of ['player-audio', 'player-video']) {
+    const element = $(id);
+    element.addEventListener('pause', () => {
+      if (element.ended) return;
+      if (playingMediaId) announce('Paused');
+    });
+  }
+}
+
+/** Called when the chat closes: nothing recorded or half-sent may linger. */
+async function discardPendingMedia() {
+  stopRecordTimer();
+  if (recorder) {
+    await recorder.cancel();
+    recorder = null;
+    setRecordButtonState(false);
+  }
+  clearPendingVoice();
+  clearPendingVideo();
+  hideUpload();
+}
