@@ -147,6 +147,54 @@
           </div>
           <button id="btn-send" type="submit" class="primary">Send</button>
         </form>
+
+        <!-- ------------------------------------------------- voice + video -->
+        <div class="media-bar" role="group" aria-label="Voice and video messages">
+          <button id="btn-record" type="button" aria-pressed="false" aria-describedby="record-hint">
+            Record voice message
+          </button>
+          <button id="btn-video" type="button">Record a video message</button>
+          <button id="btn-video-gallery" type="button">Choose a video from this device</button>
+          <input id="video-input" type="file" accept="video/*" capture="environment" hidden />
+          <input id="video-input-gallery" type="file" accept="video/*" hidden />
+          <p id="record-hint" class="hint">
+            Hold the record button to record, or press it once to start and press it again to stop.
+          </p>
+        </div>
+
+        <section id="recorder-panel" class="panel media-panel" hidden aria-labelledby="recorder-title">
+          <h2 id="recorder-title" class="panel-title">Voice message</h2>
+          <p id="recorder-status" class="status" role="status" aria-live="polite"></p>
+          <p id="recorder-time" class="hint" aria-hidden="true"></p>
+          <div class="row">
+            <button id="btn-rec-stop" type="button">Stop recording</button>
+            <button id="btn-rec-play" type="button">Play preview</button>
+            <button id="btn-rec-send" type="button" class="primary">Send voice message</button>
+            <button id="btn-rec-cancel" type="button">Cancel recording</button>
+          </div>
+          <audio id="rec-audio" controls hidden></audio>
+        </section>
+
+        <section id="video-panel" class="panel media-panel" hidden aria-labelledby="video-title">
+          <h2 id="video-title" class="panel-title">Video message</h2>
+          <p id="video-status" class="status" role="status" aria-live="polite"></p>
+          <video id="video-preview" controls playsinline preload="metadata"></video>
+          <div class="row">
+            <button id="btn-video-send" type="button" class="primary">Send video message</button>
+            <button id="btn-video-cancel" type="button">Cancel video</button>
+          </div>
+        </section>
+
+        <div id="upload-wrap" class="progress-wrap" hidden>
+          <label id="upload-label" for="upload-progress">Uploading</label>
+          <progress id="upload-progress" max="100" value="0"></progress>
+        </div>
+
+        <div id="player-bar" class="player-bar" hidden role="group" aria-labelledby="player-status">
+          <p id="player-status" class="status"></p>
+          <audio id="player-audio" controls hidden></audio>
+          <video id="player-video" controls playsinline hidden></video>
+        </div>
       </section>
     </main>
 

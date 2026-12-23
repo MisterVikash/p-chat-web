@@ -388,3 +388,80 @@ input[type="checkbox"] {
     animation: none !important;
   }
 }
+
+/* ------------------------------------------------------- voice and video --- */
+
+.media-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 0.75rem;
+}
+
+.media-bar .hint {
+  flex-basis: 100%;
+}
+
+.media-panel {
+  margin-top: 0.75rem;
+  border: 1px solid currentColor;
+  border-radius: 0.5rem;
+  padding: 0.75rem;
+}
+
+.media-panel .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.media-panel audio,
+.media-panel video,
+.player-bar audio,
+.player-bar video {
+  width: 100%;
+  margin-top: 0.5rem;
+}
+
+.media-panel video {
+  max-height: 40vh;
+  background: #000;
+}
+
+.progress-wrap {
+  margin-top: 0.75rem;
+}
+
+.progress-wrap progress {
+  width: 100%;
+  height: 1rem;
+}
+
+.player-bar {
+  margin-top: 0.75rem;
+  border-top: 1px solid currentColor;
+  padding-top: 0.5rem;
+}
+
+.msg .media-bubble {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.msg .media-bubble button {
+  min-height: 2.5rem;
+}
+
+.msg .media-meta {
+  opacity: 0.8;
+  font-size: 0.9em;
+}
+
+#btn-record[aria-pressed='true'] {
+  outline: 3px solid currentColor;
+  font-weight: 700;
+}
