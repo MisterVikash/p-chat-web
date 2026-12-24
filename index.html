@@ -164,6 +164,8 @@
           <input id="video-input-gallery" type="file" accept="video/*" hidden />
           <p id="record-hint" class="hint">
             Hold the record button to record, or press it once to start and press it again to stop.
+            From the keyboard, Alt and R starts recording, and Alt and R again stops it and sends it
+            straight away with no other step.
           </p>
         </div>
 
@@ -173,8 +175,8 @@
           <p id="recorder-time" class="hint" aria-hidden="true"></p>
           <div class="row">
             <button id="btn-rec-stop" type="button">Stop recording</button>
-            <button id="btn-rec-play" type="button">Play preview</button>
             <button id="btn-rec-send" type="button" class="primary">Send voice message</button>
+            <button id="btn-rec-play" type="button">Play preview</button>
             <button id="btn-rec-cancel" type="button">Cancel recording</button>
           </div>
           <audio id="rec-audio" controls hidden></audio>
@@ -208,6 +210,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-4"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-5"></script>
   </body>
 </html>
