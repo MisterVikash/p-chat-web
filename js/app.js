@@ -137,14 +137,25 @@ function tickGlyph(message) {
 
 // -------------------------------------------------------------------- views ---
 
+const VIEWS = ['signin', 'home', 'list', 'profile', 'chat'];
+const VIEW_HEADINGS = {
+  signin: 'signin-title',
+  home: 'home-title',
+  list: 'list-title',
+  profile: 'profile-title',
+  chat: 'chat-title',
+};
+
 function showView(name) {
   state.view = name;
-  for (const view of ['signin', 'list', 'chat']) {
+  for (const view of VIEWS) {
     const node = $(`view-${view}`);
     if (node) node.hidden = view !== name;
   }
-  const headingId = name === 'signin' ? 'signin-title' : name === 'list' ? 'list-title' : 'chat-title';
-  const heading = $(headingId);
+  const tabs = $('tabs');
+  if (tabs) tabs.hidden = name === 'signin' || name === 'chat';
+  syncTabs(name);
+  const heading = $(VIEW_HEADINGS[name] || 'list-title');
   if (heading) heading.focus();
   if (name !== 'list') stopDirectoryRefresh();
   if (name === 'list') startDirectoryRefresh();
@@ -526,7 +537,10 @@ async function afterSignIn() {
   state.peers.clear();
 
   startMessenger();
-  showView('list');
+  // Land on Home: that is where a notification or a report status appears, and
+  // it is the first tab in the order Vikash asked for.
+  showView('home');
+  void loadHome();
   $('conn-status').textContent = 'Connecting…';
   announce(`Signed in as ${state.session.displayName || 'you'}`);
 
@@ -1120,6 +1134,13 @@ function wireEvents() {
     void saveProfile();
   });
 
+  wireTabs();
+  $('btn-home-refresh').addEventListener('click', () => void loadHome());
+  $('form-announce').addEventListener('submit', (event) => void sendAnnouncement(event));
+  $('btn-report-chat').addEventListener('click', () => void reportCurrent('chat'));
+  $('btn-report-message').addEventListener('click', () => void reportCurrent('message'));
+  $('btn-signout-profile').addEventListener('click', () => $('btn-signout').click());
+
   $('btn-back').addEventListener('click', () => closeChat());
 
   $('form-send').addEventListener('submit', (event) => {
@@ -1151,6 +1172,231 @@ function wireEvents() {
       if (state.currentPeer) markConversationRead(state.currentPeer);
     }
   });
+}
+
+// ------------------------------------------------------------------- tabs ---
+
+const TAB_VIEWS = ['home', 'list', 'profile'];
+
+function syncTabs(name) {
+  for (const view of TAB_VIEWS) {
+    const button = $(`tab-${view === 'list' ? 'chats' : view}`);
+    if (!button) continue;
+    const selected = view === name;
+    button.setAttribute('aria-selected', selected ? 'true' : 'false');
+    button.tabIndex = selected ? 0 : -1;
+  }
+}
+
+function wireTabs() {
+  for (const [id, view] of [['tab-home', 'home'], ['tab-chats', 'list'], ['tab-profile', 'profile']]) {
+    const button = $(id);
+    if (!button) continue;
+    button.addEventListener('click', () => {
+      showView(view);
+      if (view === 'home') void loadHome();
+      if (view === 'profile') showAccountId();
+    });
+    button.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+      event.preventDefault();
+      const order = ['tab-home', 'tab-chats', 'tab-profile'];
+      const at = order.indexOf(id);
+      const nextId = order[(at + (event.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length];
+      $(nextId)?.focus();
+    });
+  }
+}
+
+function showAccountId() {
+  const node = $('profile-account');
+  if (!node) return;
+  const accountId = state.session && state.session.accountId;
+  node.textContent = accountId
+    ? `Your account id is ${accountId}. Give it to the app admin if you want to send notifications.`
+    : '';
+}
+
+// ------------------------------------------------------------------- home ---
+
+let homeLoaded = false;
+let seenAnnouncements = new Set();
+let isAdminAccount = false;
+
+function formatNoticeDate(ms) {
+  if (!ms) return '';
+  try {
+    return new Date(ms).toLocaleString(undefined, {
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
+const REPORT_STATUS_TEXT = {
+  pending: 'pending review',
+  reviewed: 'reviewed',
+  actioned: 'action taken',
+};
+
+function renderAnnouncements(announcements) {
+  const list = $('announcement-list');
+  const empty = $('home-empty');
+  if (!list) return;
+  list.textContent = '';
+  if (empty) empty.hidden = announcements.length > 0;
+
+  for (const announcement of announcements) {
+    const item = document.createElement('li');
+    item.className = 'notice';
+
+    const title = document.createElement('p');
+    title.className = 'notice-title';
+    title.textContent = announcement.title;
+
+    const meta = document.createElement('p');
+    meta.className = 'notice-meta';
+    meta.textContent = `From the app admin, ${formatNoticeDate(announcement.createdAt)}`;
+
+    const body = document.createElement('p');
+    body.className = 'notice-body';
+    body.textContent = announcement.message;
+
+    item.setAttribute(
+      'aria-label',
+      `Notification: ${announcement.title}. ${announcement.message}. Sent ${formatNoticeDate(announcement.createdAt)}.`,
+    );
+    item.append(title, meta, body);
+    list.append(item);
+  }
+}
+
+function renderReports(reports) {
+  const list = $('report-list');
+  const empty = $('reports-empty');
+  if (!list) return;
+  list.textContent = '';
+  if (empty) empty.hidden = reports.length > 0;
+
+  for (const report of reports) {
+    const item = document.createElement('li');
+    item.className = 'notice';
+
+    const status = REPORT_STATUS_TEXT[report.status] || report.status;
+    const what = report.scope === 'message' ? 'a message' : 'a chat';
+    const line = document.createElement('p');
+    line.className = 'notice-title';
+    line.textContent = `You reported ${what} on ${formatNoticeDate(report.createdAt)}`;
+
+    const state_ = document.createElement('p');
+    state_.className = 'notice-meta';
+    state_.textContent = `Status: ${status}`;
+
+    item.setAttribute('aria-label', `${line.textContent}. Status ${status}.`);
+    item.append(line, state_);
+    list.append(item);
+  }
+}
+
+async function loadHome() {
+  if (!state.session) return;
+  const status = $('home-status');
+  if (status) status.textContent = 'Loading notifications.';
+  try {
+    const [feed, mine, me] = await Promise.all([
+      api.listAnnouncements(),
+      api.myReports(),
+      api.me(),
+    ]);
+    isAdminAccount = Boolean(me && me.isAdmin);
+    const compose = $('announce-compose');
+    if (compose) compose.hidden = !isAdminAccount;
+
+    const announcements = (feed && feed.announcements) || [];
+    const fresh = announcements.filter((item) => !seenAnnouncements.has(item.id));
+    renderAnnouncements(announcements);
+    renderReports((mine && mine.reports) || []);
+
+    if (homeLoaded && fresh.length > 0) {
+      const latest = fresh[0];
+      announce(`New notification: ${latest.title}. ${latest.message}`);
+    }
+    seenAnnouncements = new Set(announcements.map((item) => item.id));
+    homeLoaded = true;
+    if (status) {
+      status.textContent = announcements.length
+        ? `${announcements.length} notification${announcements.length === 1 ? '' : 's'}.`
+        : 'No notifications yet.';
+    }
+  } catch (err) {
+    const message = `The notifications could not be loaded: ${(err && err.message) || 'unknown error'}.`;
+    if (status) status.textContent = message;
+    announce(message);
+  }
+}
+
+async function sendAnnouncement(event) {
+  event.preventDefault();
+  const title = $('announce-subject').value.trim();
+  const message = $('announce-body').value.trim();
+  const status = $('announce-status');
+  if (!title || !message) {
+    if (status) status.textContent = 'A notification needs a title and a message.';
+    announce('A notification needs a title and a message.');
+    return;
+  }
+  $('btn-announce-send').disabled = true;
+  if (status) status.textContent = 'Sending to everyone.';
+  try {
+    await api.createAnnouncement({ title, message });
+    $('announce-subject').value = '';
+    $('announce-body').value = '';
+    if (status) status.textContent = 'Sent to everyone.';
+    announce('Notification sent to everyone.');
+    await loadHome();
+  } catch (err) {
+    const text = `The notification was not sent: ${(err && err.message) || 'unknown error'}.`;
+    if (status) status.textContent = text;
+    announce(text);
+  } finally {
+    $('btn-announce-send').disabled = false;
+  }
+}
+
+async function reportCurrent(scope) {
+  const peerId = state.currentPeer;
+  const status = $('report-status');
+  if (!peerId) {
+    announce('Open a chat before reporting');
+    return;
+  }
+  let messageId = null;
+  if (scope === 'message') {
+    const messages = state.messages.get(peerId) || [];
+    const last = messages[messages.length - 1];
+    if (!last) {
+      const text = 'There is no message in this chat to report yet.';
+      if (status) status.textContent = text;
+      announce(text);
+      return;
+    }
+    messageId = last.id;
+  }
+  try {
+    await api.createReport({ targetAccountId: peerId, scope, messageId });
+    const text = 'Report bhej di gayi hai. Status Home tab mein dikhega.';
+    if (status) status.textContent = text;
+    announce(text);
+    if ($('view-home') && !$('view-home').hidden) await loadHome();
+  } catch (err) {
+    const text = `The report was not sent: ${(err && err.message) || 'unknown error'}.`;
+    if (status) status.textContent = text;
+    announce(text);
+  }
 }
 
 async function boot() {

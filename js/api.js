@@ -58,6 +58,31 @@ export class Api {
     return this.request('/api/v1/meta', { auth: false });
   }
 
+  // --- Home tab ----------------------------------------------------------
+
+  me() {
+    return this.request('/api/v1/me');
+  }
+
+  listAnnouncements() {
+    return this.request('/api/v1/announcements');
+  }
+
+  createAnnouncement({ title, message }) {
+    return this.request('/api/v1/announcements', { method: 'POST', body: { title, message } });
+  }
+
+  createReport({ targetAccountId, scope, messageId }) {
+    return this.request('/api/v1/reports', {
+      method: 'POST',
+      body: { targetAccountId, scope, messageId: messageId || null },
+    });
+  }
+
+  myReports() {
+    return this.request('/api/v1/reports/mine');
+  }
+
   // --- login -------------------------------------------------------------
 
   registerLegacy({ accountId, deviceId, identityKey, signedPreKey, oneTimePreKeys }) {
