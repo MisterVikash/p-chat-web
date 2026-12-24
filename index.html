@@ -158,12 +158,19 @@
           <button id="btn-record" type="button" aria-pressed="false" aria-describedby="record-hint">
             Record voice message
           </button>
-          <button id="btn-video" type="button">Record a video message</button>
+          <button id="btn-video" type="button" aria-describedby="camera-hint">
+            Camera: hold for a video message
+          </button>
           <button id="btn-video-gallery" type="button">Choose a video from this device</button>
           <button id="btn-attach" type="button" aria-describedby="attach-hint">Attach a file</button>
           <input id="file-input" type="file" hidden />
           <input id="video-input" type="file" accept="video/*" capture="environment" hidden />
           <input id="video-input-gallery" type="file" accept="video/*" hidden />
+          <p id="camera-hint" class="hint">
+            Hold this button to record a video message. Press it once, or press Enter on it, to open
+            the camera for a photo. Inside the camera you can switch between the front and the back
+            camera, and take the photo with the Take a photo button.
+          </p>
           <p id="attach-hint" class="hint">
             Attach a file sends any kind of document, photo or archive, encrypted on this device
             before it leaves. The limit is 20 MB.
@@ -196,6 +203,28 @@
             <button id="btn-rec-cancel" type="button">Cancel recording</button>
           </div>
           <audio id="rec-audio" controls hidden></audio>
+        </section>
+
+        <section id="camera-panel" class="panel media-panel" hidden aria-labelledby="camera-title">
+          <h2 id="camera-title" class="panel-title">Camera</h2>
+          <p id="camera-status" class="status" role="status" aria-live="polite"></p>
+          <video id="camera-preview" autoplay playsinline muted aria-label="Camera preview"></video>
+          <div class="row">
+            <button id="btn-camera-shot" type="button" class="primary">Take a photo</button>
+            <button id="btn-camera-switch" type="button">Switch to the front camera</button>
+            <button id="btn-camera-close" type="button">Close the camera</button>
+          </div>
+        </section>
+
+        <section id="photo-panel" class="panel media-panel" hidden aria-labelledby="photo-title">
+          <h2 id="photo-title" class="panel-title">Photo</h2>
+          <p id="photo-status" class="status" role="status" aria-live="polite"></p>
+          <img id="photo-preview" alt="The photo you just took" />
+          <div class="row">
+            <button id="btn-photo-send" type="button" class="primary">Send photo</button>
+            <button id="btn-photo-retake" type="button">Take another photo</button>
+            <button id="btn-photo-cancel" type="button">Cancel photo</button>
+          </div>
         </section>
 
         <section id="video-panel" class="panel media-panel" hidden aria-labelledby="video-title">
@@ -276,6 +305,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-7"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-8"></script>
   </body>
 </html>
