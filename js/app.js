@@ -1675,20 +1675,7 @@ function wireEvents() {
   $('btn-group-add-submit').addEventListener('click', () => void submitAddPeople());
   $('btn-group-leave').addEventListener('click', () => leaveCurrentGroup());
 
-  $('btn-home-more').addEventListener('click', () => {
-    refreshNotificationsSwitch();
-    refreshNotificationsSwitch();
-    const panel = $('home-more-panel');
-    setHomeMoreOpen(Boolean(panel && panel.hidden));
-  });
-  $('btn-home-more-close').addEventListener('click', () => setHomeMoreOpen(false));
   $('btn-notifications').addEventListener('click', () => toggleNotifications());
-  $('home-more-panel').addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      setHomeMoreOpen(false);
-    }
-  });
 
   $('btn-announce-open').addEventListener('click', () => openAnnounceComposer());
   $('btn-announce-close').addEventListener('click', () => closeAnnounceComposer());
@@ -1838,6 +1825,7 @@ $('btn-home-more')?.addEventListener('click', () => {
   const panel = $('home-more-panel');
   const button = $('btn-home-more');
   if (!panel) return;
+  refreshNotificationsSwitch();
   const open = panel.hidden;
   panel.hidden = !open;
   button.setAttribute('aria-expanded', open ? 'true' : 'false');
@@ -2001,8 +1989,10 @@ function closeAnnounceComposer({ focusButton = true } = {}) {
 }
 
 function setHomeMoreAvailable(available) {
-  const wrap = $('home-more-wrap');
-  if (wrap) wrap.hidden = !available;
+  // One button only: the one in the Home header. It is the same for everyone,
+  // so an admin sees the panel and everyone else does not see a second copy.
+  const button = $('btn-home-more');
+  if (button) button.hidden = !available;
   if (!available) setHomeMoreOpen(false);
 }
 
