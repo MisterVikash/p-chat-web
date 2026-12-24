@@ -240,17 +240,11 @@ async function signInWithGoogle() {
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
 
-    if (shouldUseRedirect()) {
-      // Say what is about to happen before the page leaves: on a phone the
-      // screen simply changes, and without this a screen reader user has no
-      // idea whether their tap worked.
-      announce('Google par le ja rahe hain. Wapas aane par chat khul jayegi.');
-      setSigninBusy(true, 'Google par le ja rahe hain');
-      rememberRedirectPending();
-      await signInWithRedirect(auth, provider);
-      return;
-    }
-
+    // Popup first, on every device including phones. Chrome on Android handles
+    // it, and it keeps the user on the page: a redirect leaves the app, loses
+    // the live-region announcement, and depends on the browser restoring state
+    // on the way back. Redirect stays below as the fallback for a browser that
+    // refuses the popup.
     const credential = await signInWithPopup(auth, provider);
     const user = credential.user;
     const idToken = await user.getIdToken();
@@ -259,7 +253,11 @@ async function signInWithGoogle() {
     const code = (err && err.code) || '';
     // A popup that the browser refused is not a dead end: try the redirect
     // route before telling the user anything went wrong.
-    if (/popup|operation-not-supported|web-storage-unsupported/i.test(code)) {
+    const popupUnavailable =
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment' ||
+      code === 'auth/web-storage-unsupported';
+    if (popupUnavailable) {
       try {
         const { auth } = await loadFirebase();
         const { GoogleAuthProvider, signInWithRedirect } = await import(authModuleUrl());
@@ -318,7 +316,33 @@ async function finishRedirectSignIn() {
     const { auth } = await loadFirebase();
     const { getRedirectResult } = await import(authModuleUrl());
     const result = await getRedirectResult(auth);
-    if (!result || !result.user) return false;
+    if (!result || !result.user) {
+      // We know we left for Google and came back, and still there is no
+      // session. The usual reasons are the browser blocking third-party
+      // storage (which Firebase needs to keep the handshake) or the page being
+      // reloaded mid-flow. Say it in words, and leave the detail in the console
+      // for whoever debugs it.
+      const detail = {
+        cookieEnabled: navigator.cookieEnabled,
+        thirdPartyCookiesBlocked:
+          typeof document.hasStorageAccess === 'function' ? 'unknown' : 'unknown',
+        storage: (() => {
+          try {
+            localStorage.setItem('pchat.check', '1');
+            localStorage.removeItem('pchat.check');
+            return 'localStorage ok';
+          } catch {
+            return 'localStorage blocked';
+          }
+        })(),
+      };
+      console.warn('Redirect sign-in returned no result', detail);
+      showAlert(
+        'Google se wapas aaye, par sign-in poora nahi hua. Dobara try karo. Agar baar baar ho, to browser ki settings mein third-party cookies / site data allowed karo.',
+      );
+      announce('Sign in poora nahi hua. Dobara try karo.');
+      return false;
+    }
     const user = result.user;
     const idToken = await user.getIdToken();
     announce('Wapas aa gaye. Sign in ho raha hai.');
