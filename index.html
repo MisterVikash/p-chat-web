@@ -56,6 +56,51 @@
         </template>
       </section>
 
+      <!-- ----------------------------------------------------------- tabs -->
+      <nav id="tabs" class="tabs" hidden aria-label="Main sections">
+        <div role="tablist" aria-label="Main sections" class="tablist">
+          <button id="tab-home" type="button" role="tab" aria-selected="true" aria-controls="view-home" tabindex="0">Home</button>
+          <button id="tab-chats" type="button" role="tab" aria-selected="false" aria-controls="view-list" tabindex="-1">Chats</button>
+          <button id="tab-profile" type="button" role="tab" aria-selected="false" aria-controls="view-profile" tabindex="-1">Profile</button>
+        </div>
+      </nav>
+
+      <!-- ------------------------------------------------------------ home -->
+      <section id="view-home" class="view" hidden aria-labelledby="home-title">
+        <div class="topbar">
+          <h1 id="home-title" tabindex="-1">Home</h1>
+          <div class="topbar-actions">
+            <button id="btn-home-refresh" type="button">Refresh notifications</button>
+          </div>
+        </div>
+
+        <p id="home-status" class="status" role="status" aria-live="polite"></p>
+
+        <h2 class="section-title">Notifications</h2>
+        <p id="home-empty" class="note" hidden>No notifications yet.</p>
+        <ul id="announcement-list" class="list notices" aria-label="Notifications from the app"></ul>
+
+        <section id="announce-compose" class="panel" hidden aria-labelledby="announce-title">
+          <h2 id="announce-title" class="panel-title">Send a notification to everyone</h2>
+          <form id="form-announce" novalidate>
+            <div class="field">
+              <label for="announce-subject">Title</label>
+              <input id="announce-subject" type="text" maxlength="120" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="announce-body">Message</label>
+              <textarea id="announce-body" rows="3" maxlength="2000"></textarea>
+            </div>
+            <button id="btn-announce-send" type="submit" class="primary">Send to everyone</button>
+            <p id="announce-status" class="status" role="status" aria-live="polite"></p>
+          </form>
+        </section>
+
+        <h2 class="section-title">Your reports</h2>
+        <p id="reports-empty" class="note" hidden>You have not reported anyone.</p>
+        <ul id="report-list" class="list notices" aria-label="Your reports and their status"></ul>
+      </section>
+
       <!-- -------------------------------------------------------- chat list -->
       <section id="view-list" class="view" hidden aria-labelledby="list-title">
         <div class="topbar">
@@ -75,8 +120,18 @@
 
         <p id="list-empty" class="note" hidden>Nobody else has signed in yet.</p>
         <ul id="chat-list" class="list"></ul>
+      </section>
 
-        <details id="profile-panel" class="panel">
+      <!-- --------------------------------------------------------- profile -->
+      <section id="view-profile" class="view" hidden aria-labelledby="profile-title">
+        <div class="topbar">
+          <h1 id="profile-title" tabindex="-1">Profile</h1>
+          <div class="topbar-actions">
+            <button id="btn-signout-profile" type="button">Sign out</button>
+          </div>
+        </div>
+        <p id="profile-account" class="hint"></p>
+        <details id="profile-panel" class="panel" open>
           <summary>Your profile and privacy</summary>
           <form id="form-profile" novalidate>
             <div class="field">
@@ -133,6 +188,14 @@
             <h1 id="chat-title" tabindex="-1">Chat</h1>
             <p id="chat-presence" class="status"></p>
           </div>
+          <details id="chat-more" class="more-menu">
+            <summary>More actions</summary>
+            <div class="row">
+              <button id="btn-report-chat" type="button">Report this chat</button>
+              <button id="btn-report-message" type="button">Report the last message</button>
+            </div>
+            <p id="report-status" class="status" role="status" aria-live="polite"></p>
+          </details>
         </div>
 
         <ol
@@ -305,6 +368,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-9"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-10"></script>
   </body>
 </html>

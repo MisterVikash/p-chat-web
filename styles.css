@@ -511,3 +511,68 @@ button.danger {
 button[aria-pressed='true'] {
   font-weight: 700;
 }
+
+/* --- Home / Chats / Profile tabs ---------------------------------------- */
+.tabs {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.15);
+  margin-bottom: 0.75rem;
+}
+.tablist {
+  display: flex;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+}
+.tablist [role='tab'] {
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: inherit;
+  padding: 0.6rem 0.9rem;
+  font: inherit;
+  cursor: pointer;
+}
+.tablist [role='tab'][aria-selected='true'] {
+  border-bottom-color: currentColor;
+  font-weight: 700;
+}
+.tablist [role='tab']:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 2px;
+}
+
+.section-title {
+  font-size: 1.05rem;
+  margin: 1.25rem 0 0.5rem;
+}
+
+.notices {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.notice {
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 0.5rem;
+  padding: 0.7rem 0.8rem;
+  margin-bottom: 0.6rem;
+}
+.notice-title {
+  font-weight: 700;
+  margin: 0 0 0.2rem;
+}
+.notice-meta {
+  font-size: 0.85rem;
+  opacity: 0.75;
+  margin: 0 0 0.35rem;
+}
+.notice-body {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.more-menu {
+  margin-top: 0.4rem;
+}
+.more-menu summary {
+  cursor: pointer;
+}
