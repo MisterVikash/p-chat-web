@@ -17,6 +17,17 @@
     <div id="alert" class="alert" role="alert" hidden></div>
 
     <main id="main" tabindex="-1">
+      <!-- ------------------------------------------------------- suspended -->
+      <!-- A suspended account gets this and nothing else: the whole app is
+           closed until the time the admin picked, and the line says when. -->
+      <section id="view-suspended" class="view" hidden aria-labelledby="suspended-title">
+        <h1 id="suspended-title" tabindex="-1">This account is suspended</h1>
+        <p id="suspended-line" class="lede" role="alert"></p>
+        <p class="note">
+          Nothing here works before that time. Ask the app admin if you think this is a mistake.
+        </p>
+      </section>
+
       <!-- ---------------------------------------------------------- sign in -->
       <section id="view-signin" class="view" aria-labelledby="signin-title">
         <h1 id="signin-title" tabindex="-1">Sign in to P-Chat</h1>
@@ -653,6 +664,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-40"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-41"></script>
   </body>
 </html>
