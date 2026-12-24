@@ -191,6 +191,7 @@
           <div class="chat-heading">
             <h1 id="group-title" tabindex="-1">Group</h1>
             <p id="group-presence" class="status"></p>
+            <p id="group-history-source" class="hint" hidden></p>
           </div>
           <button id="btn-group-menu" type="button" aria-expanded="false" aria-controls="group-menu">
             More options
@@ -205,6 +206,7 @@
             <li><button id="btn-group-rename" type="button">Rename this group</button></li>
             <li><button id="btn-group-report" type="button">Report this group</button></li>
             <li id="group-admin-delete-wrap" hidden><button id="btn-group-admin-delete" type="button">Delete this group for everyone</button></li>
+            <li><button id="btn-group-clear-chat" type="button">Clear this group's chat</button></li>
             <li><button id="btn-group-leave" type="button">Leave this group</button></li>
             <li><button id="btn-group-menu-close" type="button">Close more options</button></li>
           </ul>
@@ -606,6 +608,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-35"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-36"></script>
   </body>
 </html>
