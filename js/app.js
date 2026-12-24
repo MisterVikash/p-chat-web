@@ -40,6 +40,9 @@ let recorder = null; // VoiceRecorder while a recording is open
 let pendingVoice = null; // { blob, mimeType, durationMs, url } waiting to be sent
 // Where a finished recording goes: the open chat, or the open group.
 state.recordTarget = 'peer';
+// Where a poll goes, and where a photo taken in the camera goes.
+state.pollTarget = 'peer';
+state.mediaTarget = 'peer';
 let pendingVideo = null; // { file, durationMs, url } waiting to be sent
 let pendingFile = null; // { file } any other attachment waiting to be sent
 let pendingPhoto = null; // { blob, url } a photo taken in the camera panel
@@ -1331,15 +1334,50 @@ function wireEvents() {
     }
     void beginRecording('tap');
   });
-  $('btn-group-attach').addEventListener('click', () => $('group-file').click());
+  $('btn-group-attach').addEventListener('click', () => setGroupAttachMenuOpen($('group-attach-menu').hidden));
+  $('btn-group-attach-close').addEventListener('click', () => setGroupAttachMenuOpen(false));
+  $('btn-group-document').addEventListener('click', () => {
+    setGroupAttachMenuOpen(false);
+    $('group-file').click();
+  });
+  $('btn-group-gallery').addEventListener('click', () => {
+    setGroupAttachMenuOpen(false);
+    $('group-video-input').click();
+  });
+  $('btn-group-audio').addEventListener('click', () => {
+    setGroupAttachMenuOpen(false);
+    state.recordTarget = 'group';
+    if (recorder) void finishRecording();
+    else void beginRecording('tap');
+  });
+  $('btn-group-poll').addEventListener('click', () => {
+    setGroupAttachMenuOpen(false);
+    state.pollTarget = 'group';
+    openPollForm();
+  });
+  $('btn-group-camera').addEventListener('click', () => {
+    state.mediaTarget = 'group';
+    $('btn-video').click();
+  });
+  $('group-video-input').addEventListener('change', (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (file) void sendGroupFile(file);
+  });
   $('group-file').addEventListener('change', (event) => {
     const file = event.target.files && event.target.files[0];
     if (file) void sendGroupFile(file);
   });
   $('form-group-send').addEventListener('submit', (event) => {
     event.preventDefault();
+    if ((($('group-composer').value || '').trim()).length === 0) {
+      state.recordTarget = 'group';
+      if (recorder) void finishRecording();
+      else void beginRecording('tap');
+      return;
+    }
     void sendGroupMessage();
   });
+  $('group-composer').addEventListener('input', () => refreshGroupComposerButton());
   $('group-composer').addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
@@ -2173,6 +2211,7 @@ async function beginRecording(mode) {
   $('btn-rec-play').disabled = true;
   setRecordButtonState(true);
   refreshComposerButton();
+  refreshGroupComposerButton();
 
   // A spoken warning before the microphone opens. The pause after it is what
   // keeps the screen reader's voice out of the file: the microphone does not
@@ -2226,6 +2265,7 @@ async function finishRecording({ auto = false, sendNow = false } = {}) {
   recorder = null;
   setRecordButtonState(false);
   refreshComposerButton();
+  refreshGroupComposerButton();
   $('btn-rec-stop').disabled = true;
 
   if (!result) {
@@ -2427,6 +2467,28 @@ function cancelPhoto() {
 async function sendPendingPhoto() {
   if (!pendingPhoto) {
     announce('Take a photo first');
+    return;
+  }
+  if (state.mediaTarget === 'group' && state.currentGroup) {
+    $('btn-photo-send').disabled = true;
+    $('photo-status').textContent = 'Sending the photo to the group.';
+    try {
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      await sendGroupBlob({
+        kind: 'file',
+        blob: pendingPhoto.blob,
+        mimeType: 'image/jpeg',
+        name: `photo-${stamp}.jpg`,
+      });
+      clearPendingPhoto();
+      announce('Photo sent to the group.');
+    } catch (err) {
+      $('photo-status').textContent = 'The photo was not sent to the group.';
+      announce('The photo was not sent to the group.');
+    } finally {
+      $('btn-photo-send').disabled = false;
+      state.mediaTarget = 'peer';
+    }
     return;
   }
   $('btn-photo-send').disabled = true;
@@ -2678,7 +2740,8 @@ async function voteInPoll(pollId, choice) {
 function openPollForm() {
   const panel = $('poll-panel');
   if (!panel) return;
-  if (!state.currentPeer) {
+  const forGroup = state.pollTarget === 'group' && state.currentGroup;
+  if (!forGroup && !state.currentPeer) {
     announce('Open a chat before making a poll');
     return;
   }
@@ -2695,6 +2758,7 @@ function closePollForm({ focusBack = true } = {}) {
   const panel = $('poll-panel');
   if (!panel || panel.hidden) return;
   panel.hidden = true;
+  state.pollTarget = 'peer';
   if (focusBack) {
     $('btn-attach').focus();
     announce('Poll form closed.');
@@ -2704,7 +2768,8 @@ function closePollForm({ focusBack = true } = {}) {
 async function sendPoll() {
   const peerId = state.currentPeer;
   const status = $('poll-status');
-  if (!peerId) return;
+  const forGroup = state.pollTarget === 'group' && state.currentGroup;
+  if (!forGroup && !peerId) return;
   const question = ($('poll-question').value || '').trim();
   const options = [];
   for (let i = 1; i <= 6; i += 1) {
@@ -2728,6 +2793,20 @@ async function sendPoll() {
     return;
   }
   $('btn-poll-send').disabled = true;
+  if (state.pollTarget === 'group' && state.currentGroup) {
+    try {
+      await sendGroupPoll(question, options);
+      closePollForm({ focusBack: false });
+      announce('Poll sent to the group.');
+    } catch (err) {
+      const text = `The poll was not sent: ${(err && err.message) || 'unknown error'}.`;
+      if (status) status.textContent = text;
+      announce(text);
+    } finally {
+      $('btn-poll-send').disabled = false;
+    }
+    return;
+  }
   try {
     const id = crypto.randomId();
     const message = await messenger.sendText(
@@ -3393,6 +3472,120 @@ async function sendGroupFile(file) {
   }
 }
 
+/** The group's one button: Send when there is text, Voice when there is not. */
+function refreshGroupComposerButton() {
+  const button = $('btn-group-send');
+  const composer = $('group-composer');
+  if (!button || !composer) return;
+  const hasText = (composer.value || '').trim().length > 0;
+  const recording = Boolean(recorder) && state.recordTarget === 'group';
+  const label = recording ? 'Stop recording' : hasText ? 'Send to the group' : 'Record voice message';
+  if (button.textContent.trim() !== label) button.textContent = label;
+  button.setAttribute('aria-label', label);
+  button.type = recording || !hasText ? 'button' : 'submit';
+}
+
+function setGroupAttachMenuOpen(open) {
+  const menu = $('group-attach-menu');
+  const button = $('btn-group-attach');
+  if (!menu || !button) return;
+  menu.hidden = !open;
+  button.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) {
+    announce('What would you like to attach to the group?');
+    $('btn-group-gallery').focus();
+  } else {
+    button.focus();
+  }
+}
+
+/** Poll inside a group: encrypted with the group key, counted on this device. */
+function groupTallyVotes(groupId) {
+  const messages = state.groupMessages.get(groupId) || [];
+  const votes = new Map();
+  const me = state.session.accountId;
+  for (const message of messages) {
+    const parsed = parsePollPayload(message.text);
+    if (!parsed || parsed.kind !== 'vote') continue;
+    const voter = message.senderAccountId || me;
+    const poll = votes.get(parsed.vote.pollId) || new Map();
+    poll.set(voter, parsed.vote.choice);
+    votes.set(parsed.vote.pollId, poll);
+  }
+  return votes;
+}
+
+function renderGroupPoll(poll) {
+  const holder = document.createElement('div');
+  holder.className = 'poll';
+  const question = document.createElement('p');
+  question.className = 'poll-question';
+  question.textContent = poll.q;
+  holder.append(question);
+
+  const votes = groupTallyVotes(state.currentGroup).get(poll.id) || new Map();
+  const counts = poll.opts.map(() => 0);
+  for (const choice of votes.values()) if (counts[choice] !== undefined) counts[choice] += 1;
+  const myChoice = votes.get(state.session.accountId);
+
+  const list = document.createElement('ul');
+  list.className = 'poll-options';
+  poll.opts.forEach((option, index) => {
+    const item = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    const count = counts[index];
+    const chosen = myChoice === index;
+    button.textContent = `${option}: ${count} ${count === 1 ? 'vote' : 'votes'}${chosen ? ', your choice' : ''}`;
+    button.setAttribute('aria-pressed', chosen ? 'true' : 'false');
+    button.addEventListener('click', () => void voteInGroupPoll(poll.id, index));
+    item.append(button);
+    list.append(item);
+  });
+  holder.append(list);
+
+  const summary = document.createElement('p');
+  summary.className = 'poll-summary';
+  summary.textContent = `${votes.size} ${votes.size === 1 ? 'vote' : 'votes'} on this device`;
+  holder.append(summary);
+  return holder;
+}
+
+async function voteInGroupPoll(pollId, choice) {
+  const groupId = state.currentGroup;
+  const group = knownGroups()[groupId];
+  if (!group) return;
+  if (!messenger || messenger.state !== 'online') {
+    announce('Not connected right now. Your vote was not sent.');
+    return;
+  }
+  try {
+    const envelope = await groups.sealGroupText(
+      group.keyring,
+      JSON.stringify({ k: 'vote', pollId, choice }),
+    );
+    await api.postGroupMessage(groupId, envelope);
+    await refreshGroupHistory();
+    announce('Vote sent to the group.');
+  } catch (err) {
+    announce(`Your vote was not sent: ${(err && err.message) || 'unknown error'}.`);
+  }
+}
+
+async function sendGroupPoll(question, options) {
+  const groupId = state.currentGroup;
+  const group = knownGroups()[groupId];
+  if (!group) return false;
+  const id = crypto.randomId();
+  const envelope = await groups.sealGroupText(
+    group.keyring,
+    JSON.stringify({ k: 'poll', id, q: question, opts: options, multi: false }),
+  );
+  await api.postGroupMessage(groupId, envelope);
+  await refreshGroupHistory();
+  return true;
+}
+
 /** Plays a voice message from the group, decrypting it here first. */
 async function playGroupVoice(info, button) {
   button.disabled = true;
@@ -3439,6 +3632,7 @@ async function openGroupScreen(groupId) {
   $('group-add-panel').hidden = true;
   $('group-rename-panel').hidden = true;
   showView('group');
+  refreshGroupComposerButton();
   renderGroupLog();
   announce(`Group ${group.name} open. ${count} members.`);
   await refreshGroupHistory();
@@ -3472,6 +3666,20 @@ function renderGroupLog() {
       name.setAttribute('aria-hidden', 'true');
       name.textContent = who;
       item.append(name);
+    }
+    const groupPayload = parsePollPayload(message.text);
+    if (groupPayload && groupPayload.kind === 'vote') {
+      // A vote is counted, not shown.
+      continue;
+    }
+    if (groupPayload && groupPayload.kind === 'poll') {
+      item.setAttribute(
+        'aria-label',
+        `${who}, ${formatTime(message.createdAt)}: poll, ${groupPayload.poll.q}`,
+      );
+      item.append(renderGroupPoll(groupPayload.poll));
+      log.append(item);
+      continue;
     }
     const bubble = document.createElement('p');
     bubble.className = 'bubble';
@@ -4375,6 +4583,7 @@ function wireMediaEvents() {
   });
   $('btn-attach-poll').addEventListener('click', () => {
     setAttachMenuOpen(false);
+    state.pollTarget = 'peer';
     openPollForm();
   });
   $('btn-poll-send').addEventListener('click', () => void sendPoll());
