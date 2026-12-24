@@ -258,6 +258,9 @@ async function signInWithGoogle() {
       code === 'auth/operation-not-supported-in-this-environment' ||
       code === 'auth/web-storage-unsupported';
     if (popupUnavailable) {
+      // Leave the reason in the console: on a phone the user cannot see it, but
+      // whoever debugs later needs to know which route was taken and why.
+      console.warn('Popup sign-in unavailable, falling back to the redirect route', { code });
       try {
         const { auth } = await loadFirebase();
         const { GoogleAuthProvider, signInWithRedirect } = await import(authModuleUrl());
