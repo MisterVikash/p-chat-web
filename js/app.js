@@ -3,6 +3,7 @@ import { Messenger } from './connection.js';
 import * as crypto from './crypto.js';
 import { CallSession } from './calls.js';
 import * as media from './media.js';
+import { Camera, cameraSupported } from './camera.js';
 import { Sounds } from './sounds.js';
 import * as store from './storage.js';
 
@@ -34,6 +35,9 @@ let recorder = null; // VoiceRecorder while a recording is open
 let pendingVoice = null; // { blob, mimeType, durationMs, url } waiting to be sent
 let pendingVideo = null; // { file, durationMs, url } waiting to be sent
 let pendingFile = null; // { file } any other attachment waiting to be sent
+let pendingPhoto = null; // { blob, url } a photo taken in the camera panel
+const camera = new Camera(); // the one live camera stream, shared by preview and video
+let videoRecording = null; // { stop() } while a held-down video is recording
 let playingMediaId = null;
 let recordTimer = null; // interval that updates the recording clock
 let directoryTimer = null;
@@ -1547,7 +1551,233 @@ function toggleRecordingByTap() {
   void cancelRecording();
 }
 
+// ----------------------------------------------------------------- camera ---
+
+function setCameraStatus(text) {
+  const element = $('camera-status');
+  if (element) element.textContent = text;
+}
+
+async function openCameraPanel() {
+  if (!state.currentPeer) {
+    announce('Open a chat before taking a photo');
+    return;
+  }
+  if (!messenger || messenger.state !== 'online') {
+    const message = 'Not connected right now. A photo needs the connection.';
+    showAlert(message);
+    announce(message);
+    return;
+  }
+  if (!cameraSupported()) {
+    const message = 'This browser cannot open the camera here. Use Chrome on Android, or attach a photo instead.';
+    showAlert(message);
+    announce(message);
+    return;
+  }
+
+  clearPendingPhoto();
+  $('camera-panel').hidden = false;
+  setCameraStatus('Opening the camera.');
+  try {
+    await camera.open($('camera-preview'));
+  } catch (err) {
+    const reason = err && err.name === 'NotAllowedError'
+      ? 'Camera permission was refused. Allow the camera for this site, then try again.'
+      : `The camera could not be opened: ${(err && err.message) || 'unknown error'}. You can attach a photo instead.`;
+    showAlert(reason);
+    announce(reason);
+    $('camera-panel').hidden = true;
+    return;
+  }
+
+  updateCameraSwitchLabel();
+  const label = camera.facingLabel();
+  setCameraStatus(`Camera open, ${label}. Press Take a photo when the picture is framed.`);
+  announce(`Camera open, ${label}. Press Take a photo when the picture is framed.`);
+  $('btn-camera-shot').focus();
+}
+
+function updateCameraSwitchLabel() {
+  const button = $('btn-camera-switch');
+  if (!button) return;
+  button.textContent = camera.facingMode === 'environment'
+    ? 'Switch to the front camera'
+    : 'Switch to the back camera';
+}
+
+async function switchCamera() {
+  if (!camera.isOpen) return;
+  setCameraStatus('Switching the camera.');
+  try {
+    const next = await camera.flip();
+    updateCameraSwitchLabel();
+    const message = next === 'environment' ? 'Back camera.' : 'Front camera.';
+    setCameraStatus(message);
+    announce(message);
+  } catch (err) {
+    const message = `The other camera could not be opened: ${(err && err.message) || 'unknown error'}. Staying on the ${camera.facingLabel()}.`;
+    setCameraStatus(message);
+    announce(message);
+  }
+}
+
+async function takePhoto() {
+  if (!camera.isOpen) return;
+  $('btn-camera-shot').disabled = true;
+  setCameraStatus('Taking the photo.');
+  try {
+    const { blob, width, height } = await camera.takePhoto();
+    camera.close();
+    $('camera-panel').hidden = true;
+    clearPendingPhoto();
+    pendingPhoto = { blob, url: URL.createObjectURL(blob), width, height };
+    $('photo-preview').src = pendingPhoto.url;
+    $('photo-panel').hidden = false;
+    const warning = `Photo taken, ${media.formatBytes(blob.size)}, ${width} by ${height}. On a slow mobile connection it takes ${media.uploadTimeWarning(blob.size)} to send. Press Send photo to send it, or Take another photo to try again.`;
+    $('photo-status').textContent = warning;
+    announce('Photo le li gayi, bhejne ke liye taiyar hai. ' + warning);
+    $('btn-photo-send').focus();
+  } catch (err) {
+    const message = `The photo could not be taken: ${(err && err.message) || 'unknown error'}. Try again.`;
+    setCameraStatus(message);
+    announce(message);
+  } finally {
+    $('btn-camera-shot').disabled = false;
+  }
+}
+
+function clearPendingPhoto() {
+  if (pendingPhoto && pendingPhoto.url) URL.revokeObjectURL(pendingPhoto.url);
+  pendingPhoto = null;
+  const preview = $('photo-preview');
+  if (preview) preview.removeAttribute('src');
+  const panel = $('photo-panel');
+  if (panel) panel.hidden = true;
+}
+
+function closeCamera() {
+  camera.close();
+  $('camera-panel').hidden = true;
+  setCameraStatus('');
+  announce('Camera closed.');
+  $('btn-video').focus();
+}
+
+function cancelPhoto() {
+  clearPendingPhoto();
+  announce('Photo cancelled. Nothing was sent.');
+  $('btn-video').focus();
+}
+
+async function sendPendingPhoto() {
+  if (!pendingPhoto) {
+    announce('Take a photo first');
+    return;
+  }
+  $('btn-photo-send').disabled = true;
+  $('photo-status').textContent = 'Sending the photo.';
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const ok = await uploadAndSend({
+    kind: 'file',
+    blob: pendingPhoto.blob,
+    mimeType: 'image/jpeg',
+    name: `photo-${stamp}.jpg`,
+  });
+  $('btn-photo-send').disabled = false;
+  if (ok) {
+    clearPendingPhoto();
+    $('composer').focus();
+  } else {
+    $('photo-status').textContent = 'The photo was not sent. Press Send photo to try again.';
+  }
+}
+
 // ------------------------------------------------------------------ video ---
+
+/**
+ * Hold the camera button: record a video message on the live camera, and stop
+ * when the button is released. No dialog, no second button to press.
+ */
+async function startHeldVideo() {
+  if (!state.currentPeer) {
+    announce('Open a chat before recording');
+    return;
+  }
+  if (!messenger || messenger.state !== 'online') {
+    const message = 'Not connected right now. A video message needs the connection.';
+    showAlert(message);
+    announce(message);
+    return;
+  }
+  if (!cameraSupported()) {
+    openVideoPicker('camera');
+    return;
+  }
+  if (videoRecording) return;
+
+  clearPendingVideo();
+  try {
+    if (!camera.isOpen) await camera.open(null);
+    videoRecording = camera.startVideoRecording({
+      maxMs: 60_000,
+      onAutoStop: () => void finishHeldVideo(),
+    });
+    announce('Recording a video message. Release the button to stop.');
+  } catch (err) {
+    camera.close();
+    videoRecording = null;
+    const reason = err && err.name === 'NotAllowedError'
+      ? 'Camera permission was refused. Allow the camera for this site, or choose a video from this device.'
+      : `The camera could not be opened: ${(err && err.message) || 'unknown error'}.`;
+    showAlert(reason);
+    announce(reason);
+  }
+}
+
+async function finishHeldVideo() {
+  if (!videoRecording) return;
+  const recording = videoRecording;
+  videoRecording = null;
+  let result;
+  try {
+    result = await recording.stop();
+  } catch (err) {
+    announce(`The video could not be saved: ${(err && err.message) || 'unknown error'}`);
+    camera.close();
+    return;
+  }
+  camera.close();
+
+  if (!result || !result.blob || result.blob.size === 0) {
+    announce('The video was empty, so nothing was recorded.');
+    return;
+  }
+  if (result.durationMs < 500) {
+    announce('That video was too short to send. Hold the button while you record.');
+    return;
+  }
+
+  const type = result.blob.type || 'video/webm';
+  const extension = type.includes('mp4') ? 'mp4' : 'webm';
+  const file = new File([result.blob], `video-${Date.now()}.${extension}`, { type });
+  const limit = media.MEDIA_LIMITS.video;
+  if (file.size > limit) {
+    const message = `That video is ${media.formatBytes(file.size)}; the limit is ${media.formatBytes(limit)}. Record a shorter one.`;
+    showAlert(message);
+    announce(message);
+    return;
+  }
+
+  clearPendingVideo();
+  pendingVideo = { file, durationMs: result.durationMs, url: URL.createObjectURL(file) };
+  $('video-preview').src = pendingVideo.url;
+  $('video-panel').hidden = false;
+  const warning = `Video recorded, ${media.formatBytes(file.size)}, ${media.formatDuration(result.durationMs)} long. On a slow mobile connection it takes ${media.uploadTimeWarning(file.size)} to send. Press Send video message to send it, or Cancel video to drop it.`;
+  $('video-status').textContent = warning;
+  announce(warning);
+  $('btn-video-send').focus();
+}
 
 function openVideoPicker(source) {
   if (!state.currentPeer) {
@@ -2048,7 +2278,53 @@ function wireMediaEvents() {
   $('btn-file-send').addEventListener('click', () => void sendPendingFile());
   $('btn-file-cancel').addEventListener('click', () => cancelFile());
 
-  $('btn-video').addEventListener('click', () => openVideoPicker('camera'));
+  // The camera button: hold for a video message, a plain press (or Enter) opens
+  // the camera for a photo. Two gestures on one button, kept apart by the hold
+  // delay so neither surprises the other.
+  const cameraButton = $('btn-video');
+  let cameraPointer = null;
+  let lastCameraPointerAt = 0;
+  const CAMERA_HOLD_MS = 350;
+
+  cameraButton.addEventListener('pointerdown', (event) => {
+    if (event.button !== undefined && event.button !== 0) return;
+    cameraPointer = { holding: false, timer: null };
+    cameraPointer.timer = setTimeout(() => {
+      if (!cameraPointer) return;
+      cameraPointer.holding = true;
+      void startHeldVideo();
+    }, CAMERA_HOLD_MS);
+  });
+
+  const endCameraPointer = () => {
+    if (!cameraPointer) return;
+    clearTimeout(cameraPointer.timer);
+    const wasHolding = cameraPointer.holding;
+    cameraPointer = null;
+    lastCameraPointerAt = Date.now();
+    if (wasHolding) void finishHeldVideo();
+  };
+
+  cameraButton.addEventListener('pointerup', endCameraPointer);
+  cameraButton.addEventListener('pointercancel', endCameraPointer);
+
+  cameraButton.addEventListener('click', (event) => {
+    if (Date.now() - lastCameraPointerAt < 800) {
+      event.preventDefault();
+      return;
+    }
+    void openCameraPanel();
+  });
+
+  $('btn-camera-shot').addEventListener('click', () => void takePhoto());
+  $('btn-camera-switch').addEventListener('click', () => void switchCamera());
+  $('btn-camera-close').addEventListener('click', () => closeCamera());
+  $('btn-photo-send').addEventListener('click', () => void sendPendingPhoto());
+  $('btn-photo-retake').addEventListener('click', () => {
+    clearPendingPhoto();
+    void openCameraPanel();
+  });
+  $('btn-photo-cancel').addEventListener('click', () => cancelPhoto());
   $('btn-video-gallery').addEventListener('click', () => openVideoPicker('gallery'));
   $('video-input').addEventListener('change', (event) => void handleVideoChosen(event));
   $('video-input-gallery').addEventListener('change', (event) => void handleVideoChosen(event));
@@ -2074,5 +2350,13 @@ async function discardPendingMedia() {
   }
   clearPendingVoice();
   clearPendingVideo();
+  clearPendingFile();
+  clearPendingPhoto();
+  if (videoRecording) {
+    videoRecording = null;
+  }
+  camera.close();
+  const cameraPanel = $('camera-panel');
+  if (cameraPanel) cameraPanel.hidden = true;
   hideUpload();
 }
