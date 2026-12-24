@@ -1550,6 +1550,9 @@ function wireEvents() {
   $('btn-group-menu').addEventListener('click', () => {
     const menu = $('group-menu');
     const open = Boolean(menu && menu.hidden);
+    // The admin-only action is decided here too, so it is never stale.
+    const adminWrap = $('group-admin-delete-wrap');
+    if (adminWrap) adminWrap.hidden = !isAdminAccount;
     const openGroup = knownGroups()[state.currentGroup];
     const report = $('btn-group-report');
     if (report && openGroup) {
@@ -1566,12 +1569,15 @@ function wireEvents() {
   });
   $('btn-group-menu-close').addEventListener('click', () => {
     $('group-menu').hidden = true;
+  const adminDeleteWrap = $('group-admin-delete-wrap');
+  if (adminDeleteWrap) adminDeleteWrap.hidden = !isAdminAccount;
     $('btn-group-menu').setAttribute('aria-expanded', 'false');
     $('btn-group-menu').focus();
     announce('More options closed.');
   });
   $('btn-group-members').addEventListener('click', () => showGroupMembers());
   $('btn-group-add-people').addEventListener('click', () => openGroupAddPeople());
+  $('btn-group-admin-delete')?.addEventListener('click', () => confirmAdminDeleteGroup());
   $('btn-group-rename').addEventListener('click', () => openGroupRename());
   $('btn-group-rename-save').addEventListener('click', () => void saveGroupRename());
   $('btn-group-rename-close').addEventListener('click', () => closeGroupRename());
@@ -3197,6 +3203,10 @@ function handleGroupControl(peerId, text) {
     void receiveHistoryBatch(peerId, payload);
     return true;
   }
+  if (payload.kind === 'group-deleted') {
+    handleGroupDeleted(payload);
+    return true;
+  }
   const incoming = groups.normalizeKeyring(payload);
   if (payload.kind !== 'group-key' || !payload.groupId || !incoming) return true;
   const known = knownGroups();
@@ -4006,6 +4016,74 @@ async function receiveGroupMessage(peerId, payload) {
   if (!added) return;
   await rebuildGroupView(groupId);
   announce(`New message in the group ${group.name}.`);
+}
+
+/** The admin removed a group: it leaves the list, what is here stays here. */
+function handleGroupDeleted(payload) {
+  const groupId = payload.groupId;
+  const known = knownGroups();
+  const group = known[groupId];
+  if (!group) return;
+  const name = payload.name || group.name || 'the group';
+  delete known[groupId];
+  saveLocalGroups(known);
+  // The messages stay in this device's storage; only the group leaves the list.
+  state.groupMessages.delete(groupId);
+  renderGroupList();
+  if (state.currentGroup === groupId) {
+    state.currentGroup = null;
+    showView('groups');
+  }
+  announce(
+    `The admin deleted the group ${name}. What was already on this device stays on this device.`,
+  );
+}
+
+/** The admin deletes a group for everyone. */
+function confirmAdminDeleteGroup() {
+  const groupId = state.currentGroup;
+  const group = knownGroups()[groupId];
+  if (!groupId || !group) return;
+  const name = group.name || 'this group';
+  askConfirm({
+    title: `Delete ${name} for everyone?`,
+    text:
+      `This cannot be undone. The group and its member list are removed for everybody. ` +
+      `Every member gets a message saying the admin deleted it. ` +
+      `What each person already has on their own device stays on their device.`,
+    yesLabel: `Delete ${name}`,
+    onYes: async () => {
+      try {
+        const result = await api.adminDeleteGroup(groupId);
+        const members = (result && result.members) || group.members || [];
+        for (const memberId of members) {
+          if (memberId === state.session.accountId) continue;
+          try {
+            await messenger.sendText(
+              memberId,
+              groups.deletedControl({ groupId, name: (result && result.name) || name }),
+            );
+          } catch {
+            // One member out of reach must not stop the others.
+          }
+        }
+        const known = knownGroups();
+        delete known[groupId];
+        saveLocalGroups(known);
+        state.groupMessages.delete(groupId);
+        state.currentGroup = null;
+        closeConfirm({ focusBack: false });
+        renderGroupList();
+        showView('groups');
+        announce(`${name} is deleted for everyone.`);
+        $('groups-title')?.focus();
+      } catch (err) {
+        const text = `The group was not deleted: ${(err && err.message) || 'unknown error'}.`;
+        setGroupsStatus(text);
+        announce(text);
+      }
+    },
+  });
 }
 
 /** Asks one member for the history this device is missing. */
