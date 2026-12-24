@@ -38,6 +38,8 @@ let messenger = null;
 let calls = null; // CallSession: voice and video calls (js/calls.js)
 let recorder = null; // VoiceRecorder while a recording is open
 let pendingVoice = null; // { blob, mimeType, durationMs, url } waiting to be sent
+// Where a finished recording goes: the open chat, or the open group.
+state.recordTarget = 'peer';
 let pendingVideo = null; // { file, durationMs, url } waiting to be sent
 let pendingFile = null; // { file } any other attachment waiting to be sent
 let pendingPhoto = null; // { blob, url } a photo taken in the camera panel
@@ -1304,6 +1306,14 @@ function wireEvents() {
     showView('groups');
     renderGroupList();
   });
+  $('btn-group-record').addEventListener('click', () => {
+    state.recordTarget = 'group';
+    if (recorder) {
+      void finishRecording();
+      return;
+    }
+    void beginRecording('tap');
+  });
   $('btn-group-attach').addEventListener('click', () => $('group-file').click());
   $('group-file').addEventListener('change', (event) => {
     const file = event.target.files && event.target.files[0];
@@ -2076,8 +2086,9 @@ function stopRecordTimer() {
 }
 
 async function beginRecording(mode) {
-  if (!state.currentPeer) {
-    announce('Open a chat before recording');
+  const forGroup = state.recordTarget === 'group';
+  if (forGroup ? !state.currentGroup : !state.currentPeer) {
+    announce(forGroup ? 'Open a group before recording' : 'Open a chat before recording');
     return;
   }
   if (!messenger || messenger.state !== 'online') {
@@ -2947,6 +2958,42 @@ async function downloadGroupMedia(info, button) {
 }
 
 /** Sends one file to the group: sealed here, then a pointer inside the group. */
+/** Seals one blob, uploads it for the group, and points at it in the log. */
+async function sendGroupBlob({ kind, blob, mimeType, durationMs, name, size }) {
+  const groupId = state.currentGroup;
+  const known = knownGroups();
+  const group = known[groupId];
+  if (!group || !blob) return false;
+  if (!messenger || messenger.state !== 'online') {
+    announce('Not connected right now. A group message needs the connection.');
+    return false;
+  }
+  const sealed = await media.sealBlob(new Uint8Array(await blob.arrayBuffer()));
+  const recipients = (group.members || []).filter((id) => id !== state.session.accountId);
+  const uploaded = await media.uploadMedia({
+    serverUrl: cfg.serverUrl || '',
+    token: api.token,
+    kind,
+    recipients,
+    ciphertext: sealed.ciphertext,
+  });
+  const descriptor = {
+    k: 'media',
+    kind,
+    id: uploaded.mediaId,
+    key: sealed.mediaKey,
+    iv: sealed.mediaIv,
+    name: name || 'file',
+    mime: mimeType || 'application/octet-stream',
+    size: size || blob.size,
+  };
+  if (durationMs) descriptor.durationMs = durationMs;
+  const envelope = await groups.sealGroupText(group.keyring, JSON.stringify(descriptor));
+  await api.postGroupMessage(groupId, envelope);
+  await refreshGroupHistory();
+  return true;
+}
+
 async function sendGroupFile(file) {
   const groupId = state.currentGroup;
   const known = knownGroups();
@@ -2968,35 +3015,50 @@ async function sendGroupFile(file) {
   $('btn-group-attach').disabled = true;
   announce(`Sending ${file.name}, ${media.formatBytes(file.size)}.`);
   try {
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const sealed = await media.sealBlob(bytes);
-    const recipients = (group.members || []).filter((id) => id !== state.session.accountId);
-    const uploaded = await media.uploadMedia({
-      serverUrl: cfg.serverUrl || '',
-      token: api.token,
+    const sent = await sendGroupBlob({
       kind: 'file',
-      recipients,
-      ciphertext: sealed.ciphertext,
-    });
-    const descriptor = {
-      k: 'media',
-      id: uploaded.mediaId,
-      key: sealed.mediaKey,
-      iv: sealed.mediaIv,
+      blob: file,
+      mimeType: file.type || 'application/octet-stream',
       name: file.name,
-      mime: file.type || 'application/octet-stream',
       size: file.size,
-    };
-    const envelope = await groups.sealGroupText(group.keyring, JSON.stringify(descriptor));
-    await api.postGroupMessage(groupId, envelope);
-    await refreshGroupHistory();
-    announce(`${file.name} was sent to the group.`);
+    });
+    if (sent) announce(`${file.name} was sent to the group.`);
   } catch (err) {
     announce(`The file was not sent: ${(err && err.message) || 'unknown error'}.`);
   } finally {
     $('btn-group-attach').disabled = false;
     const input = $('group-file');
     if (input) input.value = '';
+  }
+}
+
+/** Plays a voice message from the group, decrypting it here first. */
+async function playGroupVoice(info, button) {
+  button.disabled = true;
+  announce('Opening the voice message.');
+  try {
+    const ciphertext = await media.downloadMedia({
+      serverUrl: cfg.serverUrl || '',
+      token: api.token,
+      mediaId: info.id,
+    });
+    const blob = await media.openBlob(ciphertext, info.key, info.iv, info.mime || 'audio/webm');
+    const url = URL.createObjectURL(blob);
+    const audio = document.createElement('audio');
+    audio.src = url;
+    audio.hidden = true;
+    audio.addEventListener('ended', () => {
+      URL.revokeObjectURL(url);
+      audio.remove();
+      announce('Voice message finished.');
+    });
+    document.body.append(audio);
+    await audio.play();
+    announce('Playing the voice message.');
+  } catch (err) {
+    announce(`The voice message could not be played: ${(err && err.message) || 'unknown error'}.`);
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -3052,7 +3114,15 @@ function renderGroupLog() {
     }
     const bubble = document.createElement('p');
     bubble.className = 'bubble';
-    if (message.media) {
+    if (message.media && message.media.kind === 'voice') {
+      const length = media.formatDuration(message.media.durationMs || 0);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = `Play voice message, ${length}`;
+      button.setAttribute('aria-label', `Play the voice message from ${who}, ${length}`);
+      button.addEventListener('click', () => void playGroupVoice(message.media, button));
+      bubble.append(button);
+    } else if (message.media) {
       const size = media.formatBytes(message.media.size || 0);
       const label = `${message.media.name || 'File'}, ${size}`;
       const button = document.createElement('button');
@@ -3694,16 +3764,25 @@ async function sendPendingVoice() {
   }
   $('btn-rec-send').disabled = true;
   setRecordStatus('Sending the voice message.', { live: true });
-  const ok = await uploadAndSend({
-    kind: 'voice',
-    blob: pendingVoice.blob,
-    mimeType: pendingVoice.mimeType,
-    durationMs: pendingVoice.durationMs,
-  });
+  const ok =
+    state.recordTarget === 'group'
+      ? await sendGroupBlob({
+          kind: 'voice',
+          blob: pendingVoice.blob,
+          mimeType: pendingVoice.mimeType,
+          durationMs: pendingVoice.durationMs,
+          name: 'voice message',
+        })
+      : await uploadAndSend({
+          kind: 'voice',
+          blob: pendingVoice.blob,
+          mimeType: pendingVoice.mimeType,
+          durationMs: pendingVoice.durationMs,
+        });
   if (ok) {
     clearPendingVoice();
     setRecordStatus('Voice message sent.', { live: true });
-    $('composer').focus();
+    (state.recordTarget === 'group' ? $('group-composer') : $('composer')).focus();
   } else {
     $('btn-rec-send').disabled = false;
     setRecordStatus('The voice message was not sent. Press Send voice message to try again.', { live: true });
@@ -3830,6 +3909,7 @@ function wireMediaEvents() {
   const HOLD_DELAY_MS = 300;
 
   recordButton.addEventListener('pointerdown', (event) => {
+    state.recordTarget = 'peer';
     if (event.button !== undefined && event.button !== 0) return;
     pointer = { holding: false, holdTimer: null };
     pointer.holdTimer = setTimeout(() => {
@@ -3862,6 +3942,7 @@ function wireMediaEvents() {
   // Keyboard (Enter/Space) and a screen reader's double tap both arrive here
   // without a pointer sequence, so they fall through to the tap behaviour.
   recordButton.addEventListener('click', (event) => {
+    state.recordTarget = 'peer';
     if (Date.now() - lastPointerAt < 800) {
       event.preventDefault();
       return;
