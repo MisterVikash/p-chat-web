@@ -147,6 +147,10 @@ export class Api {
     return this.request(`/api/v1/admin/accounts/${accountId}/unverify`, { method: 'POST' });
   }
 
+  adminDeleteGroup(groupId) {
+    return this.request(`/api/v1/admin/groups/${groupId}`, { method: 'DELETE' });
+  }
+
   adminDeleteAccount(accountId) {
     return this.request(`/api/v1/admin/accounts/${accountId}`, { method: 'DELETE' });
   }
