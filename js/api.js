@@ -86,6 +86,18 @@ export class Api {
     return this.request('/api/v1/reports/mine');
   }
 
+  listBlocks() {
+    return this.request('/api/v1/blocks');
+  }
+
+  blockPeer(targetAccountId) {
+    return this.request('/api/v1/blocks', { method: 'POST', body: { targetAccountId } });
+  }
+
+  unblockPeer(targetAccountId) {
+    return this.request(`/api/v1/blocks/${targetAccountId}`, { method: 'DELETE' });
+  }
+
   allReports() {
     return this.request('/api/v1/reports');
   }

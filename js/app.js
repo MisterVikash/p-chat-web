@@ -846,6 +846,9 @@ async function openChat(peerId) {
 }
 
 function closeChat() {
+  closeChatMenu({ focusButton: false });
+  closeConfirm({ focusBack: false });
+  closeChatSearch();
   void discardPendingMedia();
   stopPlayback();
   state.currentPeer = null;
@@ -867,6 +870,11 @@ function renderChat() {
     const item = document.createElement('li');
     item.className = `msg ${message.direction === 'out' ? 'out' : 'in'}`;
     item.dataset.state = message.state || '';
+    // baseId is the client's own id and is always present; messageId only
+    // exists once the server has accepted the message.
+    item.dataset.messageId = message.baseId;
+    item.id = `msg-${message.baseId}`;
+    item.tabIndex = -1;
 
     const who = message.direction === 'out' ? 'You' : name;
     const summary = mediaSummary(message);
@@ -1136,6 +1144,18 @@ function wireEvents() {
 
   wireTabs();
   $('btn-home-refresh').addEventListener('click', () => void loadHome());
+  $('btn-home-more').addEventListener('click', () => {
+    const panel = $('home-more-panel');
+    setHomeMoreOpen(Boolean(panel && panel.hidden));
+  });
+  $('btn-home-more-close').addEventListener('click', () => setHomeMoreOpen(false));
+  $('home-more-panel').addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      setHomeMoreOpen(false);
+    }
+  });
+
   $('btn-announce-open').addEventListener('click', () => openAnnounceComposer());
   $('btn-announce-close').addEventListener('click', () => closeAnnounceComposer());
   $('announce-compose').addEventListener('keydown', (event) => {
@@ -1145,8 +1165,36 @@ function wireEvents() {
     }
   });
   $('form-announce').addEventListener('submit', (event) => void sendAnnouncement(event));
+  $('btn-chat-menu').addEventListener('click', () => {
+    const menu = $('chat-menu');
+    setChatMenuOpen(Boolean(menu && menu.hidden));
+  });
+  $('btn-chat-menu-close').addEventListener('click', () => closeChatMenu());
+  $('chat-menu').addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeChatMenu();
+    }
+  });
   $('btn-report-chat').addEventListener('click', () => void reportCurrent('chat'));
   $('btn-report-message').addEventListener('click', () => void reportCurrent('message'));
+  $('btn-block-peer').addEventListener('click', () => void blockCurrentPeer());
+  $('btn-clear-chat').addEventListener('click', () => clearCurrentChat());
+  $('btn-search-chat').addEventListener('click', () => openChatSearch());
+  $('btn-confirm-yes').addEventListener('click', () => {
+    const action = pendingConfirm;
+    pendingConfirm = null;
+    if (typeof action === 'function') void action();
+  });
+  $('btn-confirm-no').addEventListener('click', () => closeConfirm());
+  $('confirm-panel').addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeConfirm();
+    }
+  });
+  $('chat-search').addEventListener('input', () => runChatSearch());
+  $('btn-search-close').addEventListener('click', () => closeChatSearch());
   $('btn-signout-profile').addEventListener('click', () => $('btn-signout').click());
 
   $('btn-back').addEventListener('click', () => closeChat());
@@ -1347,6 +1395,28 @@ function closeAnnounceComposer({ focusButton = true } = {}) {
   if (focusButton) announce('Form closed.');
 }
 
+function setHomeMoreAvailable(available) {
+  const wrap = $('home-more-wrap');
+  if (wrap) wrap.hidden = !available;
+  if (!available) setHomeMoreOpen(false);
+}
+
+function setHomeMoreOpen(open, { focusButton = true } = {}) {
+  const panel = $('home-more-panel');
+  const button = $('btn-home-more');
+  if (!panel) return;
+  panel.hidden = !open;
+  if (button) button.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) {
+    const first = panel.querySelector('button');
+    announce('More options open.');
+    (first || button)?.focus();
+  } else if (focusButton && button) {
+    button.focus();
+    announce('More options closed.');
+  }
+}
+
 function renderAdminQueue(reports) {
   const list = $('admin-report-list');
   const empty = $('admin-queue-empty');
@@ -1432,6 +1502,7 @@ async function loadHome() {
     isAdminAccount = Boolean(me && me.isAdmin);
     setAnnounceComposerAvailable(isAdminAccount);
 
+    setHomeMoreAvailable(isAdminAccount);
     const queue = $('admin-queue');
     if (queue) queue.hidden = !isAdminAccount;
     if (isAdminAccount) {
@@ -1514,7 +1585,7 @@ async function reportCurrent(scope) {
       announce(text);
       return;
     }
-    messageId = last.id;
+    messageId = last.messageId || last.baseId;
   }
   try {
     await api.createReport({ targetAccountId: peerId, scope, messageId });
@@ -2071,6 +2142,167 @@ async function sendPendingPhoto() {
     $('composer').focus();
   } else {
     $('photo-status').textContent = 'The photo was not sent. Press Send photo to try again.';
+  }
+}
+
+// ------------------------------------------------------------- chat menu ---
+
+function setChatMenuOpen(open) {
+  const menu = $('chat-menu');
+  const button = $('btn-chat-menu');
+  if (!menu) return;
+  menu.hidden = !open;
+  if (button) button.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) {
+    const peer = state.currentPeer ? peerName(state.currentPeer) : 'this person';
+    $('btn-report-chat').textContent = `Report the chat with ${peer}`;
+    $('btn-block-peer').textContent = `Block ${peer}`;
+    $('btn-clear-chat').textContent = `Clear the chat with ${peer}`;
+    $('btn-report-chat').focus();
+    announce('More options open. First: ' + $('btn-report-chat').textContent);
+  }
+}
+
+function closeChatMenu({ focusButton = true } = {}) {
+  const menu = $('chat-menu');
+  if (!menu || menu.hidden) return;
+  menu.hidden = true;
+  $('btn-chat-menu')?.setAttribute('aria-expanded', 'false');
+  if (focusButton) {
+    $('btn-chat-menu')?.focus();
+    announce('More options closed.');
+  }
+}
+
+/** One confirm panel for the actions that cannot be undone. */
+let pendingConfirm = null;
+
+function askConfirm({ title, text, yesLabel, onYes }) {
+  const panel = $('confirm-panel');
+  if (!panel) return;
+  pendingConfirm = onYes;
+  $('confirm-title').textContent = title;
+  $('confirm-text').textContent = text;
+  $('btn-confirm-yes').textContent = yesLabel;
+  panel.hidden = false;
+  announce(`${title}. ${text}. Press ${yesLabel} to go ahead, or No, go back.`);
+  $('btn-confirm-yes').focus();
+}
+
+function closeConfirm({ focusBack = true } = {}) {
+  const panel = $('confirm-panel');
+  if (!panel || panel.hidden) return;
+  panel.hidden = true;
+  pendingConfirm = null;
+  if (focusBack) $('btn-chat-menu')?.focus();
+}
+
+async function blockCurrentPeer() {
+  const peerId = state.currentPeer;
+  if (!peerId) return;
+  const name = peerName(peerId);
+  askConfirm({
+    title: `Block ${name}?`,
+    text: `${name} will not be able to send you messages. They are not told. You can undo this from your block list later.`,
+    yesLabel: `Block ${name}`,
+    onYes: async () => {
+      try {
+        await api.blockPeer(peerId);
+        state.messages.delete(peerId);
+        state.unread.delete(peerId);
+        store.saveMessages(state.session.accountId, peerId, []);
+        renderList();
+        announce(`${name} is blocked. Their messages will not reach you.`);
+        closeConfirm({ focusBack: false });
+        closeChatMenu({ focusButton: false });
+        showView('list');
+      } catch (err) {
+        announce(`The block did not go through: ${(err && err.message) || 'unknown error'}.`);
+      }
+    },
+  });
+}
+
+function clearCurrentChat() {
+  const peerId = state.currentPeer;
+  if (!peerId) return;
+  const name = peerName(peerId);
+  askConfirm({
+    title: `Clear the chat with ${name}?`,
+    text: `This deletes the messages on this device only. ${name} keeps their own copy. This cannot be undone.`,
+    yesLabel: 'Clear this chat',
+    onYes: () => {
+      state.messages.set(peerId, []);
+      store.saveMessages(state.session.accountId, peerId, []);
+      renderChat();
+      renderList();
+      closeConfirm({ focusBack: false });
+      closeChatMenu({ focusButton: false });
+      announce(`The chat with ${name} is cleared on this device. ${name} still has their copy.`);
+      $('log')?.focus();
+    },
+  });
+}
+
+function openChatSearch() {
+  const panel = $('search-panel');
+  if (!panel) return;
+  panel.hidden = false;
+  $('chat-search').value = '';
+  $('search-results').textContent = '';
+  $('search-status').textContent = 'Type a word to look for in this chat.';
+  closeChatMenu({ focusButton: false });
+  $('chat-search').focus();
+  announce('Search in this chat. Type a word to look for.');
+}
+
+function closeChatSearch() {
+  const panel = $('search-panel');
+  if (!panel || panel.hidden) return;
+  panel.hidden = true;
+  $('btn-chat-menu')?.focus();
+  announce('Search closed.');
+}
+
+function runChatSearch() {
+  const peerId = state.currentPeer;
+  const query = ($('chat-search').value || '').trim().toLowerCase();
+  const list = $('search-results');
+  const status = $('search-status');
+  if (!peerId || !list) return;
+  list.textContent = '';
+  if (query.length < 2) {
+    if (status) status.textContent = 'Type at least two letters.';
+    return;
+  }
+  const messages = state.messages.get(peerId) || [];
+  const hits = messages.filter((message) => {
+    const text = (message.text || '') + ' ' + (message.media ? mediaSummary(message) : '');
+    return text.toLowerCase().includes(query);
+  });
+  if (status) {
+    status.textContent = hits.length
+      ? `${hits.length} message${hits.length === 1 ? '' : 's'} match.`
+      : 'No message in this chat has that word.';
+  }
+  announce(status ? status.textContent : '');
+  for (const message of hits.slice(0, 40)) {
+    const item = document.createElement('li');
+    item.className = 'notice';
+    const button = document.createElement('button');
+    button.type = 'button';
+    const who = message.direction === 'out' ? 'You' : peerName(peerId);
+    const text = message.media ? mediaSummary(message) : message.text || '';
+    button.textContent = `${who}, ${formatTime(message.sentAt)}: ${text.slice(0, 80)}`;
+    button.addEventListener('click', () => {
+      const node = document.getElementById(`msg-${message.baseId}`);
+      if (!node) return;
+      node.scrollIntoView({ block: 'center' });
+      node.focus();
+      announce(`Message from ${who}, ${formatTime(message.sentAt)}: ${text.slice(0, 120)}`);
+    });
+    item.append(button);
+    list.append(item);
   }
 }
 
