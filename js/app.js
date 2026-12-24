@@ -146,7 +146,12 @@ function showView(name) {
 
 function setSigninBusy(busy, message) {
   const google = $('btn-google');
-  const dev = $('form-dev').querySelector('button[type="submit"]');
+  // The local development login is only in the DOM when the build asks for it,
+  // so this must never assume it is there. A null here used to throw before the
+  // Google popup was ever opened, which looked to the user like the button
+  // doing nothing at all.
+  const devForm = $('form-dev');
+  const dev = devForm ? devForm.querySelector('button[type="submit"]') : null;
   if (google) google.disabled = busy;
   if (dev) dev.disabled = busy;
   if (message) announce(message);
@@ -186,6 +191,41 @@ function applySession(result, mode, displayName) {
 }
 
 /** Firebase sign-in. The web config in config.js is public, not a secret. */
+/**
+ * A popup is unreliable on phones: Android Chrome often blocks it, or opens it
+ * and closes it without a word, which leaves a blind user with nothing to hear
+ * and nothing to do. On a touch device the whole page goes to Google instead
+ * and comes back signed in.
+ */
+function shouldUseRedirect() {
+  const ua = navigator.userAgent || '';
+  if (/Android|iPhone|iPad|iPod|Mobile|Silk|Opera Mini|FBAN|FBAV|Instagram/i.test(ua)) return true;
+  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  return coarse && (navigator.maxTouchPoints || 0) > 0;
+}
+
+/** Firebase's error codes, in words a person can act on. */
+function friendlyAuthError(err) {
+  const code = (err && err.code) || '';
+  const map = {
+    'auth/unauthorized-domain': 'Ye site Google login ke liye authorized nahi hai. Firebase console mein Authentication > Settings > Authorized domains mein ye domain add karna hoga.',
+    'auth/popup-closed-by-user': 'Google ka window band ho gaya, sign in nahi hua. Dobara try karo.',
+    'auth/cancelled-popup-request': 'Sign in beech mein ruk gaya. Dobara try karo.',
+    'auth/popup-blocked': 'Browser ne Google ka window rok diya.',
+    'auth/network-request-failed': 'Internet connection nahi mil raha. Network check karke dobara try karo.',
+    'auth/operation-not-allowed': 'Is project mein Google sign-in chalu nahi hai (Firebase console > Authentication > Sign-in method).',
+    'auth/account-exists-with-different-credential': 'Is email se pehle kisi doosre tarike se account bana hai.',
+    'auth/too-many-requests': 'Bahut baar try ho gaya. Thodi der baad try karo.',
+  };
+  if (map[code]) return map[code];
+  const detail = err && err.message ? err.message : 'unknown error';
+  return code ? `${detail} (${code})` : detail;
+}
+
+function authModuleUrl() {
+  return `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-auth.js`;
+}
+
 async function signInWithGoogle() {
   clearAlert();
   if (!firebaseConfigured()) {
@@ -194,21 +234,72 @@ async function signInWithGoogle() {
   }
   setSigninBusy(true, 'Opening Google sign-in');
   try {
-    const { app, auth } = await loadFirebase();
-    const { GoogleAuthProvider, signInWithPopup } = await import(
-      `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-auth.js`
-    );
+    const { auth } = await loadFirebase();
+    const { GoogleAuthProvider, signInWithPopup, signInWithRedirect } = await import(authModuleUrl());
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
+
+    if (shouldUseRedirect()) {
+      // Say what is about to happen before the page leaves: on a phone the
+      // screen simply changes, and without this a screen reader user has no
+      // idea whether their tap worked.
+      announce('Google par le ja rahe hain. Wapas aane par chat khul jayegi.');
+      setSigninBusy(true, 'Google par le ja rahe hain');
+      await signInWithRedirect(auth, provider);
+      return;
+    }
+
     const credential = await signInWithPopup(auth, provider);
     const user = credential.user;
     const idToken = await user.getIdToken();
     await completeFirebaseLogin(user.uid, idToken, user.displayName || '');
-    void app;
   } catch (err) {
+    const code = (err && err.code) || '';
+    // A popup that the browser refused is not a dead end: try the redirect
+    // route before telling the user anything went wrong.
+    if (/popup|operation-not-supported|web-storage-unsupported/i.test(code)) {
+      try {
+        const { auth } = await loadFirebase();
+        const { GoogleAuthProvider, signInWithRedirect } = await import(authModuleUrl());
+        const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
+        announce('Popup band ho gaya. Google par le ja rahe hain, wapas aane par chat khul jayegi.');
+        await signInWithRedirect(auth, provider);
+        return;
+      } catch (redirectError) {
+        setSigninBusy(false);
+        const detail = redirectError && redirectError.message ? redirectError.message : 'unknown error';
+        showAlert(`Google sign-in failed: ${friendlyAuthError(redirectError)}`);
+        announce('Sign in failed');
+        return;
+      }
+    }
     setSigninBusy(false);
-    showAlert(`Google sign-in failed: ${err && err.message ? err.message : 'unknown error'}`);
+    showAlert(`Google sign-in failed: ${friendlyAuthError(err)}`);
     announce('Sign in failed');
+  }
+}
+
+/**
+ * The other half of the redirect route: the page comes back from Google with a
+ * result waiting. Runs once at boot, before the stored-session path.
+ */
+async function finishRedirectSignIn() {
+  if (!firebaseConfigured()) return false;
+  try {
+    const { auth } = await loadFirebase();
+    const { getRedirectResult } = await import(authModuleUrl());
+    const result = await getRedirectResult(auth);
+    if (!result || !result.user) return false;
+    const user = result.user;
+    const idToken = await user.getIdToken();
+    announce('Wapas aa gaye. Sign in ho raha hai.');
+    await completeFirebaseLogin(user.uid, idToken, user.displayName || '');
+    return true;
+  } catch (err) {
+    showAlert(`Google sign-in failed: ${friendlyAuthError(err)}`);
+    announce('Sign in failed');
+    return false;
   }
 }
 
@@ -261,7 +352,7 @@ async function signInWithDevAccount(name) {
   const displayName = String(name || '').trim();
   if (!displayName) {
     showAlert('Type a display name first.');
-    $('dev-name').focus();
+    $('dev-name')?.focus();
     return;
   }
 
@@ -1022,6 +1113,10 @@ async function boot() {
   } catch {
     /* the app still works; the sign-in attempt reports a real error */
   }
+
+  // Coming back from the Google redirect page: finish that before anything
+  // else, so the user lands straight in the chat list.
+  if (await finishRedirectSignIn()) return;
 
   const session = store.getSession();
   if (session && session.accountId) {
