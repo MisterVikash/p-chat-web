@@ -100,6 +100,18 @@
             <button id="btn-home-more-close" type="button">Close more options</button>
           </div>
 
+          <section id="notifications-panel" aria-labelledby="notifications-title">
+            <h2 id="notifications-title" class="section-title">Notifications</h2>
+            <p class="note">
+              With this on, a message that arrives while the app is closed still reaches this
+              device. The notification says only that something is waiting.
+            </p>
+            <button id="btn-notifications" type="button" role="switch" aria-checked="false">
+              Notifications are off. Turn them on
+            </button>
+            <p id="notifications-status" class="status" role="status" aria-live="polite"></p>
+          </section>
+
           <section id="admin-queue" hidden aria-labelledby="admin-queue-title">
           <h2 id="admin-queue-title" class="section-title">Reports to review</h2>
           <p id="admin-queue-status" class="status" role="status" aria-live="polite"></p>
@@ -520,6 +532,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-27"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-28"></script>
   </body>
 </html>

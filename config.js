@@ -29,6 +29,11 @@ window.PCHAT_CONFIG = {
   googleClientId:
     '299082594454-6q15b6ointtbk0l2u2h2gktska36g3.apps.googleusercontent.com',
 
+  // Public web push key (Firebase console > Project settings > Cloud Messaging
+  // > Web Push certificates). Public, like the rest of this file.
+  vapidKey:
+    'BAPcz1wMCYhLgisUnIbcZVMpz8LNSMzurMUYdzJwxW6vu_z5ZcmuNi_AjCMdZkN9p1hpadFoARw_dDEvqCw-CyM',
+
   // Show the "local development login" panel on the sign-in screen.
   // Turn this off for a build that real users get.
   enableDevLogin: false,
