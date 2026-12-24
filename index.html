@@ -261,6 +261,8 @@
           <input id="group-video-input" type="file" accept="video/*" hidden />
           <p id="group-attach-hint" class="hint">
             Anything you attach is locked on this device first, and only the group can open it.
+            The group's history is kept only on this device: if you clear the app data it cannot
+            come back.
           </p>
         </form>
       </section>
@@ -584,6 +586,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-32"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-33"></script>
   </body>
 </html>
