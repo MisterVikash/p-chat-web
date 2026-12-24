@@ -96,6 +96,13 @@
           </form>
         </section>
 
+        <section id="admin-queue" hidden aria-labelledby="admin-queue-title">
+          <h2 id="admin-queue-title" class="section-title">Reports to review</h2>
+          <p id="admin-queue-status" class="status" role="status" aria-live="polite"></p>
+          <p id="admin-queue-empty" class="note" hidden>No reports are waiting.</p>
+          <ul id="admin-report-list" class="list notices" aria-label="Reports waiting for review"></ul>
+        </section>
+
         <h2 class="section-title">Your reports</h2>
         <p id="reports-empty" class="note" hidden>You have not reported anyone.</p>
         <ul id="report-list" class="list notices" aria-label="Your reports and their status"></ul>
@@ -368,6 +375,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-11"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-12"></script>
   </body>
 </html>
