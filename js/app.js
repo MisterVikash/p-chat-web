@@ -147,13 +147,14 @@ function tickGlyph(message) {
 
 // -------------------------------------------------------------------- views ---
 
-const VIEWS = ['signin', 'home', 'list', 'groups', 'group', 'profile', 'chat'];
+const VIEWS = ['signin', 'home', 'list', 'groups', 'group', 'people', 'profile', 'chat'];
 const VIEW_HEADINGS = {
   signin: 'signin-title',
   home: 'home-title',
   list: 'list-title',
   groups: 'groups-title',
   group: 'group-title',
+  people: 'people-title',
   profile: 'profile-title',
   chat: 'chat-title',
 };
@@ -1226,6 +1227,168 @@ function handleIncomingMessage(message) {
   }
 }
 
+// -------------------------------------------------------------------- people ---
+
+/** Every account on this server, for the admin. */
+async function loadPeople() {
+  const status = $('people-status');
+  if (status) status.textContent = 'Loading the people on this server.';
+  try {
+    const result = await api.adminAccounts();
+    state.people = result.accounts || [];
+    renderPeople();
+    const count = state.people.length;
+    if (status) {
+      status.textContent = `${count} account${count === 1 ? '' : 's'}.`;
+    }
+    announce(`${count} account${count === 1 ? '' : 's'} on this server.`);
+  } catch (err) {
+    const text =
+      err instanceof ApiError && err.status === 403
+        ? 'Only the app admin can see this list.'
+        : `The list could not be loaded: ${(err && err.message) || 'unknown error'}.`;
+    if (status) status.textContent = text;
+    announce(text);
+  }
+}
+
+function personLabel(person) {
+  const name = person.name || 'No name yet';
+  const marks = [];
+  if (person.verified) marks.push('verified');
+  if (person.banned) marks.push('banned');
+  return marks.length ? `${name}, ${marks.join(', ')}` : name;
+}
+
+function renderPeople() {
+  const list = $('people-list');
+  if (!list) return;
+  list.textContent = '';
+  const me = state.session && state.session.accountId;
+  const people = state.people || [];
+  if (people.length === 0) {
+    const item = document.createElement('li');
+    item.className = 'note';
+    item.textContent = 'No accounts to show.';
+    list.append(item);
+    return;
+  }
+  for (const person of people) {
+    const item = document.createElement('li');
+    item.className = 'person';
+    const name = person.name || 'No name yet';
+    const heading = document.createElement('p');
+    heading.className = 'person-name';
+    heading.textContent = personLabel(person);
+    item.append(heading);
+
+    const meta = document.createElement('p');
+    meta.className = 'hint';
+    const devices = Number(person.devices) || 0;
+    meta.textContent = `Account ${String(person.accountId).slice(0, 8)}, ${devices} device${devices === 1 ? '' : 's'}`;
+    item.append(meta);
+
+    const actions = document.createElement('div');
+    actions.className = 'person-actions';
+
+    const banButton = document.createElement('button');
+    banButton.type = 'button';
+    banButton.textContent = person.banned ? 'Remove the ban' : 'Ban';
+    banButton.setAttribute('aria-label', `${person.banned ? 'Remove the ban on' : 'Ban'} ${name}`);
+    banButton.addEventListener('click', () => void setPersonBan(person, !person.banned));
+    actions.append(banButton);
+
+    const verifyButton = document.createElement('button');
+    verifyButton.type = 'button';
+    verifyButton.textContent = person.verified ? 'Remove the badge' : 'Give the verified badge';
+    verifyButton.setAttribute(
+      'aria-label',
+      `${person.verified ? 'Remove the verified badge from' : 'Give the verified badge to'} ${name}`,
+    );
+    verifyButton.addEventListener('click', () => void setPersonVerified(person, !person.verified));
+    actions.append(verifyButton);
+
+    if (person.accountId !== me) {
+      const deleteButton = document.createElement('button');
+      deleteButton.type = 'button';
+      deleteButton.textContent = 'Delete this account';
+      deleteButton.setAttribute('aria-label', `Delete ${name} for good`);
+      deleteButton.addEventListener('click', () => confirmDeletePerson(person));
+      actions.append(deleteButton);
+    }
+
+    item.append(actions);
+    list.append(item);
+  }
+}
+
+async function setPersonBan(person, banned) {
+  const name = person.name || 'This account';
+  const status = $('people-status');
+  try {
+    if (banned) await api.adminBan(person.accountId);
+    else await api.adminUnban(person.accountId);
+    const text = banned
+      ? `${name} is banned. They cannot sign in until you remove the ban.`
+      : `The ban on ${name} is gone. They can sign in again.`;
+    if (status) status.textContent = text;
+    announce(text);
+    await loadPeople();
+  } catch (err) {
+    const text = `That did not go through: ${(err && err.message) || 'unknown error'}.`;
+    if (status) status.textContent = text;
+    announce(text);
+  }
+}
+
+async function setPersonVerified(person, verified) {
+  const name = person.name || 'This account';
+  const status = $('people-status');
+  try {
+    if (verified) await api.adminVerify(person.accountId);
+    else await api.adminUnverify(person.accountId);
+    const text = verified ? `${name} now has the verified badge.` : `${name} no longer has the badge.`;
+    if (status) status.textContent = text;
+    announce(text);
+    await loadPeople();
+  } catch (err) {
+    const text = `That did not go through: ${(err && err.message) || 'unknown error'}.`;
+    if (status) status.textContent = text;
+    announce(text);
+  }
+}
+
+function confirmDeletePerson(person) {
+  const name = person.name || 'this account';
+  askConfirm({
+    title: `Delete ${name} for good?`,
+    text:
+      `This cannot be undone. It removes the account and its name. ` +
+      `It removes its devices and keys. ` +
+      `It removes the people it blocked, and who blocked it. ` +
+      `It removes it from every group it is in. ` +
+      `It removes the reports about it. ` +
+      `Messages it already sent stay on other people's phones, and nobody can delete those.`,
+    yesLabel: `Delete ${name}`,
+    onYes: async () => {
+      const status = $('people-status');
+      try {
+        await api.adminDeleteAccount(person.accountId);
+        closeConfirm({ focusBack: false });
+        const text = `${name} is deleted.`;
+        if (status) status.textContent = text;
+        announce(text);
+        await loadPeople();
+        $('people-title')?.focus();
+      } catch (err) {
+        const text = `The account was not deleted: ${(err && err.message) || 'unknown error'}.`;
+        if (status) status.textContent = text;
+        announce(text);
+      }
+    },
+  });
+}
+
 // ------------------------------------------------------------------- profile ---
 
 async function loadProfile() {
@@ -1514,7 +1677,7 @@ function wireEvents() {
 
 // ------------------------------------------------------------------- tabs ---
 
-const TAB_VIEWS = ['home', 'list', 'groups', 'profile'];
+const TAB_VIEWS = ['home', 'list', 'groups', 'people', 'profile'];
 
 function syncTabs(name) {
   for (const view of TAB_VIEWS) {
@@ -1527,7 +1690,7 @@ function syncTabs(name) {
 }
 
 function wireTabs() {
-  for (const [id, view] of [['tab-home', 'home'], ['tab-chats', 'list'], ['tab-groups', 'groups'], ['tab-profile', 'profile']]) {
+  for (const [id, view] of [['tab-home', 'home'], ['tab-chats', 'list'], ['tab-groups', 'groups'], ['tab-people', 'people'], ['tab-profile', 'profile']]) {
     const button = $(id);
     if (!button) continue;
     button.addEventListener('click', () => {
@@ -1538,17 +1701,20 @@ function wireTabs() {
         setGroupsStatus('');
       }
       if (view === 'profile') showAccountId();
+      if (view === 'people') void loadPeople();
     });
     button.addEventListener('keydown', (event) => {
       if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
       event.preventDefault();
-      const order = ['tab-home', 'tab-chats', 'tab-groups', 'tab-profile'];
+      const order = ['tab-home', 'tab-chats', 'tab-groups', 'tab-people', 'tab-profile'];
       const at = order.indexOf(id);
       const nextId = order[(at + (event.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length];
       $(nextId)?.focus();
     });
   }
 }
+
+$('btn-people-refresh')?.addEventListener('click', () => void loadPeople());
 
 function showAccountId() {
   const node = $('profile-account');
@@ -1569,6 +1735,8 @@ state.currentGroup = null;
 state.groupMessages = new Map();
 // The sealed entries themselves, so this device can pass history to a peer.
 state.groupRaw = new Map();
+// The admin's People screen.
+state.people = [];
 
 function formatNoticeDate(ms) {
   if (!ms) return '';
@@ -1791,6 +1959,8 @@ async function loadHome() {
       api.whoAmI(),
     ]);
     isAdminAccount = Boolean(me && me.isAdmin);
+    const peopleTab = $('tab-people');
+    if (peopleTab) peopleTab.hidden = !isAdminAccount;
     setAnnounceComposerAvailable(isAdminAccount);
 
     setHomeMoreAvailable(isAdminAccount);
