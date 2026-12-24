@@ -4060,10 +4060,8 @@ function wireMediaEvents() {
     if (recorder) void finishRecording();
     else void beginRecording('tap');
   });
-  $('btn-attach-poll').addEventListener('click', () => {
-    setAttachMenuOpen(false);
-    announce('Polls are not ready yet. They come with the next update.');
-  });
+  // Poll is not in the menu until it really works: a choice that answers
+  // "not ready" is worse than no choice at all.
   $('file-input').addEventListener('change', (event) => handleFileChosen(event));
   $('btn-file-send').addEventListener('click', () => void sendPendingFile());
   $('btn-file-cancel').addEventListener('click', () => cancelFile());
