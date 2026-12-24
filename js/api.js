@@ -82,6 +82,20 @@ export class Api {
     });
   }
 
+  registerPush(token) {
+    return this.request('/api/v1/push/register', {
+      method: 'POST',
+      body: { token, platform: 'web' },
+    });
+  }
+
+  unregisterPush(token) {
+    return this.request('/api/v1/push/register', {
+      method: 'DELETE',
+      body: { token },
+    });
+  }
+
   myReports() {
     return this.request('/api/v1/reports/mine');
   }

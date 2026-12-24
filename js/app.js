@@ -664,6 +664,13 @@ function firebaseConfigured() {
 
 let firebaseHandle = null;
 
+async function loadFirebaseMessaging() {
+  const { app } = await loadFirebase();
+  const mod = await import('https://www.gstatic.com/firebasejs/11.0.2/firebase-messaging.js');
+  const { getMessaging } = mod;
+  return { messaging: getMessaging(app) };
+}
+
 async function loadFirebase() {
   if (firebaseHandle) return firebaseHandle;
   const { initializeApp } = await import(`https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-app.js`);
@@ -690,6 +697,7 @@ async function afterSignIn() {
   showView('home');
   void loadHome();
   renderGroupList();
+  refreshNotificationsSwitch();
   $('conn-status').textContent = 'Connecting…';
   announce(`Signed in as ${state.session.displayName || 'you'}`);
 
@@ -1364,10 +1372,13 @@ function wireEvents() {
   $('btn-group-leave').addEventListener('click', () => leaveCurrentGroup());
 
   $('btn-home-more').addEventListener('click', () => {
+    refreshNotificationsSwitch();
+    refreshNotificationsSwitch();
     const panel = $('home-more-panel');
     setHomeMoreOpen(Boolean(panel && panel.hidden));
   });
   $('btn-home-more-close').addEventListener('click', () => setHomeMoreOpen(false));
+  $('btn-notifications').addEventListener('click', () => toggleNotifications());
   $('home-more-panel').addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       event.preventDefault();
@@ -2426,6 +2437,131 @@ async function sendPendingPhoto() {
   } else {
     $('photo-status').textContent = 'The photo was not sent. Press Send photo to try again.';
   }
+}
+
+// ------------------------------------------------------------ notifications ---
+
+const PUSH_STORAGE_KEY = 'pchat.push';
+
+function pushSupported() {
+  return (
+    typeof navigator !== 'undefined' &&
+    'serviceWorker' in navigator &&
+    typeof Notification !== 'undefined' &&
+    Boolean(cfg.vapidKey)
+  );
+}
+
+function storedPush() {
+  try {
+    return JSON.parse(localStorage.getItem(PUSH_STORAGE_KEY) || 'null');
+  } catch {
+    return null;
+  }
+}
+
+function savePushState(value) {
+  try {
+    if (value) localStorage.setItem(PUSH_STORAGE_KEY, JSON.stringify(value));
+    else localStorage.removeItem(PUSH_STORAGE_KEY);
+  } catch {
+    /* private mode: notifications simply will not stay on */
+  }
+}
+
+/** Draws the switch from what is actually true, not from what was clicked. */
+function refreshNotificationsSwitch() {
+  const button = $('btn-notifications');
+  const status = $('notifications-status');
+  if (!button) return;
+  if (!pushSupported()) {
+    button.hidden = true;
+    if (status) status.textContent = 'This browser cannot show notifications for the app.';
+    return;
+  }
+  button.hidden = false;
+  const stored = storedPush();
+  const on = Boolean(stored && stored.token) && Notification.permission === 'granted';
+  button.setAttribute('aria-checked', on ? 'true' : 'false');
+  button.textContent = on ? 'Notifications are on. Turn them off' : 'Notifications are off. Turn them on';
+  if (status && !status.textContent) {
+    status.textContent = on
+      ? 'This device gets a notification when a message is waiting.'
+      : 'Turn this on to hear about messages while the app is closed.';
+  }
+}
+
+async function enableNotifications() {
+  const status = $('notifications-status');
+  const say = (text) => {
+    if (status) status.textContent = text;
+    announce(text);
+  };
+  if (!pushSupported()) {
+    say('This browser cannot show notifications for the app.');
+    return;
+  }
+  say('Asking this browser for permission.');
+  try {
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') {
+      say('Notifications stay off. You can turn them on later from this same switch.');
+      refreshNotificationsSwitch();
+      return;
+    }
+    const registration = await navigator.serviceWorker.register('firebase-messaging-sw.js', {
+      scope: './',
+    });
+    const { getToken } = await import('https://www.gstatic.com/firebasejs/11.0.2/firebase-messaging.js');
+    const { messaging } = await loadFirebaseMessaging();
+    const token = await getToken(messaging, {
+      vapidKey: cfg.vapidKey,
+      serviceWorkerRegistration: registration,
+    });
+    if (!token) {
+      say('The notification token could not be made. Nothing was changed.');
+      refreshNotificationsSwitch();
+      return;
+    }
+    await api.registerPush(token);
+    savePushState({ token });
+    say('Notifications are on. This device will hear about messages while the app is closed.');
+    refreshNotificationsSwitch();
+  } catch (err) {
+    say(`Notifications could not be turned on: ${(err && err.message) || 'unknown error'}.`);
+    refreshNotificationsSwitch();
+  }
+}
+
+async function disableNotifications() {
+  const status = $('notifications-status');
+  const say = (text) => {
+    if (status) status.textContent = text;
+    announce(text);
+  };
+  const stored = storedPush();
+  try {
+    if (stored && stored.token) await api.unregisterPush(stored.token);
+  } catch {
+    /* the server copy is harmless; the local switch still goes off */
+  }
+  try {
+    const { deleteToken } = await import('https://www.gstatic.com/firebasejs/11.0.2/firebase-messaging.js');
+    const { messaging } = await loadFirebaseMessaging();
+    await deleteToken(messaging);
+  } catch {
+    /* nothing to delete */
+  }
+  savePushState(null);
+  say('Notifications are off for this device.');
+  refreshNotificationsSwitch();
+}
+
+function toggleNotifications() {
+  const stored = storedPush();
+  const on = Boolean(stored && stored.token) && Notification.permission === 'granted';
+  if (on) void disableNotifications();
+  else void enableNotifications();
 }
 
 // ----------------------------------------------------------------- groups ---
