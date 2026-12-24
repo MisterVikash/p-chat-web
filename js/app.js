@@ -1136,6 +1136,14 @@ function wireEvents() {
 
   wireTabs();
   $('btn-home-refresh').addEventListener('click', () => void loadHome());
+  $('btn-announce-open').addEventListener('click', () => openAnnounceComposer());
+  $('btn-announce-close').addEventListener('click', () => closeAnnounceComposer());
+  $('announce-compose').addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeAnnounceComposer();
+    }
+  });
   $('form-announce').addEventListener('submit', (event) => void sendAnnouncement(event));
   $('btn-report-chat').addEventListener('click', () => void reportCurrent('chat'));
   $('btn-report-message').addEventListener('click', () => void reportCurrent('message'));
@@ -1302,6 +1310,43 @@ function renderReports(reports) {
   }
 }
 
+/**
+ * The announcement form is one button until the admin wants it: Home stays a
+ * list of what happened, not a form. Opening moves the focus to the Title field
+ * and closing puts it back on the button, so a keyboard user never has to hunt
+ * for where they are.
+ */
+function setAnnounceComposerAvailable(available) {
+  const wrap = $('announce-open-wrap');
+  if (wrap) wrap.hidden = !available;
+  if (!available) closeAnnounceComposer({ focusButton: false });
+}
+
+function openAnnounceComposer() {
+  const panel = $('announce-compose');
+  const button = $('btn-announce-open');
+  if (!panel) return;
+  panel.hidden = false;
+  if (button) button.setAttribute('aria-expanded', 'true');
+  announce('Form open. Type a title and a message, then press Send to everyone.');
+  $('announce-subject')?.focus();
+}
+
+function closeAnnounceComposer({ focusButton = true } = {}) {
+  const panel = $('announce-compose');
+  const button = $('btn-announce-open');
+  if (!panel || panel.hidden) {
+    if (button) button.setAttribute('aria-expanded', 'false');
+    return;
+  }
+  panel.hidden = true;
+  if (button) {
+    button.setAttribute('aria-expanded', 'false');
+    if (focusButton) button.focus();
+  }
+  if (focusButton) announce('Form closed.');
+}
+
 function renderAdminQueue(reports) {
   const list = $('admin-report-list');
   const empty = $('admin-queue-empty');
@@ -1385,8 +1430,7 @@ async function loadHome() {
       api.whoAmI(),
     ]);
     isAdminAccount = Boolean(me && me.isAdmin);
-    const compose = $('announce-compose');
-    if (compose) compose.hidden = !isAdminAccount;
+    setAnnounceComposerAvailable(isAdminAccount);
 
     const queue = $('admin-queue');
     if (queue) queue.hidden = !isAdminAccount;
@@ -1443,6 +1487,7 @@ async function sendAnnouncement(event) {
     if (status) status.textContent = 'Sent to everyone.';
     announce('Notification sent to everyone.');
     await loadHome();
+    closeAnnounceComposer();
   } catch (err) {
     const text = `The notification was not sent: ${(err && err.message) || 'unknown error'}.`;
     if (status) status.textContent = text;
