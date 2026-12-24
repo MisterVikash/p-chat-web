@@ -160,12 +160,28 @@
           </button>
           <button id="btn-video" type="button">Record a video message</button>
           <button id="btn-video-gallery" type="button">Choose a video from this device</button>
+          <button id="btn-attach" type="button" aria-describedby="attach-hint">Attach a file</button>
+          <input id="file-input" type="file" hidden />
           <input id="video-input" type="file" accept="video/*" capture="environment" hidden />
           <input id="video-input-gallery" type="file" accept="video/*" hidden />
+          <p id="attach-hint" class="hint">
+            Attach a file sends any kind of document, photo or archive, encrypted on this device
+            before it leaves. The limit is 20 MB.
+          </p>
           <p id="record-hint" class="hint">
             Hold the record button to record, or press it once to start and press it again to stop.
             From the keyboard, Alt and R starts recording, and Alt and R again stops it and sends it
             straight away with no other step.
+          </p>
+        </div>
+
+        <!-- ------------------------------------------------------------ calls -->
+        <div class="media-bar" role="group" aria-label="Calls with this person">
+          <button id="btn-call-audio" type="button">Start a voice call</button>
+          <button id="btn-call-video-start" type="button">Start a video call</button>
+          <p class="hint">
+            A voice call uses about half a megabyte a minute. Video is around eight megabytes a minute.
+            While a call runs you can still type in this chat.
           </p>
         </div>
 
@@ -192,6 +208,15 @@
           </div>
         </section>
 
+        <section id="file-panel" class="panel media-panel" hidden aria-labelledby="file-title">
+          <h2 id="file-title" class="panel-title">Attached file</h2>
+          <p id="file-status" class="status" role="status" aria-live="polite"></p>
+          <div class="row">
+            <button id="btn-file-send" type="button" class="primary">Send file</button>
+            <button id="btn-file-cancel" type="button">Cancel file</button>
+          </div>
+        </section>
+
         <div id="upload-wrap" class="progress-wrap" hidden>
           <label id="upload-label" for="upload-progress">Uploading</label>
           <progress id="upload-progress" max="100" value="0"></progress>
@@ -204,12 +229,53 @@
           <video id="player-video" controls playsinline hidden></video>
         </div>
       </section>
+
+      <!-- ------------------------------------------------------------ call -->
+      <!-- Outside the views on purpose: an incoming call has to reach the user
+           wherever they are, and a running call must not disappear when they go
+           back to the chat list. -->
+      <section
+        id="call-panel"
+        class="panel call-panel"
+        role="region"
+        aria-labelledby="call-title"
+        tabindex="-1"
+        hidden
+      >
+        <h2 id="call-title" class="panel-title">Call</h2>
+        <p id="call-status" class="status" role="status" aria-live="polite"></p>
+        <p id="call-peer" class="call-peer"></p>
+        <p id="call-duration" class="hint" aria-hidden="true"></p>
+
+        <div id="call-incoming" class="row" hidden>
+          <button id="btn-call-answer" type="button" class="primary">Answer</button>
+          <button id="btn-call-decline" type="button">Decline</button>
+        </div>
+
+        <div id="call-active" class="row" hidden>
+          <button id="btn-call-mute" type="button" aria-pressed="false">Mute</button>
+          <button id="btn-call-camera" type="button" aria-pressed="false">Camera</button>
+          <button id="btn-call-speaker" type="button">Speaker</button>
+          <button id="btn-call-volume-down" type="button">Volume down</button>
+          <button id="btn-call-volume-up" type="button">Volume up</button>
+          <button id="btn-call-time" type="button">How long?</button>
+          <button id="btn-call-end" type="button" class="danger">End call</button>
+        </div>
+
+        <audio id="call-remote-audio" autoplay playsinline aria-label="Call audio"></audio>
+        <video id="call-remote-video" autoplay playsinline hidden aria-label="The other person's video"></video>
+
+        <p class="hint">
+          Escape declines a ringing call. In a running call use the End call button: Escape only takes
+          you back to the chat list.
+        </p>
+      </section>
     </main>
 
     <script src="config.js"></script>
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-5"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-7"></script>
   </body>
 </html>
