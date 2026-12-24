@@ -34,6 +34,7 @@ import { fromBase64, toBase64 } from './crypto.js';
 export const MEDIA_LIMITS = {
   voice: 8 * 1024 * 1024,
   video: 20 * 1024 * 1024,
+  file: 20 * 1024 * 1024,
 };
 
 /** Rough upload speed used for the time warning, in bits per second. */
@@ -370,7 +371,7 @@ export function readVideoDuration(file) {
 
 export function mediaErrorMessage(err, kind) {
   const detail = err && err.message ? err.message : 'unknown error';
-  const noun = kind === 'video' ? 'video message' : 'voice message';
+  const noun = kind === 'video' ? 'video message' : kind === 'file' ? 'file' : 'voice message';
   return `The ${noun} was not sent: ${detail}`;
 }
 

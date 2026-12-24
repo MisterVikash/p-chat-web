@@ -1,6 +1,7 @@
 import { Api, ApiError } from './api.js';
 import { Messenger } from './connection.js';
 import * as crypto from './crypto.js';
+import { CallSession } from './calls.js';
 import * as media from './media.js';
 import { Sounds } from './sounds.js';
 import * as store from './storage.js';
@@ -28,9 +29,11 @@ const state = {
 };
 
 let messenger = null;
+let calls = null; // CallSession: voice and video calls (js/calls.js)
 let recorder = null; // VoiceRecorder while a recording is open
 let pendingVoice = null; // { blob, mimeType, durationMs, url } waiting to be sent
 let pendingVideo = null; // { file, durationMs, url } waiting to be sent
+let pendingFile = null; // { file } any other attachment waiting to be sent
 let playingMediaId = null;
 let recordTimer = null; // interval that updates the recording clock
 let directoryTimer = null;
@@ -558,6 +561,20 @@ function startMessenger() {
   });
   messenger.setToken(state.session.token);
   messenger.connect();
+
+  if (calls) calls.reset();
+  calls = new CallSession({
+    messenger,
+    announce,
+    showAlert,
+    getAccountId: () => state.session && state.session.accountId,
+    getPeerName: peerName,
+    getPeerId: () => state.currentPeer,
+  });
+  calls.attach();
+  // Diagnostics hook: the call test harness (and a curious user with the console
+  // open) can read live connection stats from here. Nothing depends on it.
+  window.__pchatCalls = calls;
 }
 
 function handleConnectionState(next) {
@@ -649,6 +666,7 @@ async function replenishPreKeys() {
 }
 
 async function signOut(announceIt = true) {
+  if (calls) calls.reset();
   if (messenger) {
     messenger.disconnect();
     messenger = null;
@@ -962,6 +980,10 @@ function markConversationRead(peerId) {
 
 function handleIncomingMessage(message) {
   const peerId = message.peerId;
+
+  // A call control message (offer, answer, ICE candidate, hang-up) travels as an
+  // ordinary sealed envelope. It is for the call module, never for the chat log.
+  if (calls && calls.handleControl(peerId, message.text)) return;
   addMessageToChat(peerId, {
     baseId: message.baseId,
     peerId,
@@ -1214,10 +1236,81 @@ function formatClock(ms) {
   return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
+/** An attachment: one button that decrypts it and hands the file to the browser. */
+function renderFileBubble(message, name) {
+  const descriptor = message.media;
+  const fromText = message.direction === 'in' ? ` from ${name}` : '';
+  const size = descriptor.sizeBytes ? media.formatBytes(descriptor.sizeBytes) : 'size unknown';
+  const label = descriptor.name || 'attachment';
+
+  const bubble = document.createElement('div');
+  bubble.className = 'bubble media-bubble';
+
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = `Save ${label}`;
+  button.setAttribute('aria-label', `Save file ${label}, ${size}${fromText}`);
+  button.addEventListener('click', () => void downloadFileMessage(message));
+
+  const meta = document.createElement('span');
+  meta.className = 'media-meta';
+  meta.setAttribute('aria-hidden', 'true');
+  meta.textContent = `File · ${size}`;
+
+  bubble.append(button, meta);
+  if (message.text) {
+    const caption = document.createElement('span');
+    caption.className = 'media-caption';
+    caption.textContent = message.text;
+    bubble.append(caption);
+  }
+  return bubble;
+}
+
+/** Fetches, decrypts and saves one attachment. */
+async function downloadFileMessage(message) {
+  const descriptor = message && message.media;
+  if (!descriptor) return;
+  const label = descriptor.name || 'attachment';
+  announce(`Getting ${label} ready to save.`);
+  try {
+    const cached = state.mediaCache.get(descriptor.id);
+    let blob;
+    if (cached && cached.blob) {
+      blob = cached.blob;
+    } else {
+      const ciphertext = await media.downloadMedia({
+        serverUrl: cfg.serverUrl || '',
+        token: api.token,
+        mediaId: descriptor.id,
+      });
+      blob = await media.openBlob(ciphertext, descriptor.key, descriptor.iv, descriptor.mime);
+      state.mediaCache.set(descriptor.id, { ...(cached || {}), blob, mime: descriptor.mime });
+    }
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = label;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    announce(`${label} saved. Your browser put it in the downloads folder.`);
+  } catch (err) {
+    const reason = media.mediaErrorMessage(err, 'file');
+    showAlert(reason);
+    announce(reason);
+  }
+}
+
 /** The short spoken name of a media message: "voice message, 5 seconds". */
 function mediaSummary(message) {
   const descriptor = message && message.media;
   if (!descriptor) return (message && message.text) || '';
+  if (descriptor.kind === 'file') {
+    const size = descriptor.sizeBytes ? `, ${media.formatBytes(descriptor.sizeBytes)}` : '';
+    return `file ${descriptor.name || 'attachment'}${size}`;
+  }
   const kind = descriptor.kind === 'video' ? 'video message' : 'voice message';
   const duration = descriptor.durationMs ? `, ${media.formatDuration(descriptor.durationMs)}` : '';
   return `${kind}${duration}`;
@@ -1225,6 +1318,7 @@ function mediaSummary(message) {
 
 function renderMediaBubble(message, name) {
   const descriptor = message.media;
+  if (descriptor.kind === 'file') return renderFileBubble(message, name);
   const isVideo = descriptor.kind === 'video';
   const kindText = isVideo ? 'video message' : 'voice message';
   const durationText = descriptor.durationMs ? `, ${media.formatDuration(descriptor.durationMs)}` : '';
@@ -1515,6 +1609,87 @@ function cancelVideo() {
   $('btn-video').focus();
 }
 
+// ------------------------------------------------------------------ files ---
+
+function openFilePicker() {
+  if (!state.currentPeer) {
+    announce('Open a chat before attaching a file');
+    return;
+  }
+  if (!messenger || messenger.state !== 'online') {
+    const message = 'Not connected right now. An attached file needs the connection.';
+    showAlert(message);
+    announce(message);
+    return;
+  }
+  const input = $('file-input');
+  input.value = '';
+  input.click();
+}
+
+function handleFileChosen(event) {
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+
+  const limit = media.MEDIA_LIMITS.file;
+  if (file.size > limit) {
+    const message = `That file is ${media.formatBytes(file.size)}. The limit for an attachment is ${media.formatBytes(limit)}.`;
+    showAlert(message);
+    announce(message);
+    return;
+  }
+  if (file.size === 0) {
+    const message = 'That file is empty, so there is nothing to send.';
+    showAlert(message);
+    announce(message);
+    return;
+  }
+
+  clearPendingFile();
+  pendingFile = { file };
+  $('file-panel').hidden = false;
+  const warning = `Attached ${file.name}, ${media.formatBytes(file.size)}. On a slow mobile connection it takes ${media.uploadTimeWarning(file.size)} to send. Press Send file to send it, or Cancel file to drop it.`;
+  $('file-status').textContent = warning;
+  announce(warning);
+  $('btn-file-send').focus();
+}
+
+function clearPendingFile() {
+  pendingFile = null;
+  const panel = $('file-panel');
+  if (panel) panel.hidden = true;
+  const status = $('file-status');
+  if (status) status.textContent = '';
+}
+
+function cancelFile() {
+  clearPendingFile();
+  announce('Attachment cancelled. Nothing was sent.');
+  $('btn-attach').focus();
+}
+
+async function sendPendingFile() {
+  if (!pendingFile) {
+    announce('Attach a file first');
+    return;
+  }
+  $('btn-file-send').disabled = true;
+  $('file-status').textContent = 'Sending the file.';
+  const ok = await uploadAndSend({
+    kind: 'file',
+    blob: pendingFile.file,
+    mimeType: pendingFile.file.type || 'application/octet-stream',
+    name: pendingFile.file.name,
+  });
+  $('btn-file-send').disabled = false;
+  if (ok) {
+    clearPendingFile();
+    $('composer').focus();
+  } else {
+    $('file-status').textContent = 'The file was not sent. Press Send file to try again.';
+  }
+}
+
 // ---------------------------------------------------------------- sending ---
 
 let activeUpload = null; // the XMLHttpRequest of the upload in progress
@@ -1543,7 +1718,7 @@ function hideUpload() {
  * Encrypts, uploads and sends one media message. Returns true when it went out,
  * so the caller knows whether to keep the recording for a retry.
  */
-async function uploadAndSend({ kind, blob, mimeType, durationMs }) {
+async function uploadAndSend({ kind, blob, mimeType, durationMs, name }) {
   const peerId = state.currentPeer;
   if (!peerId) return false;
   if (!messenger || messenger.state !== 'online') {
@@ -1553,7 +1728,7 @@ async function uploadAndSend({ kind, blob, mimeType, durationMs }) {
     return false;
   }
 
-  const label = kind === 'video' ? 'video message' : 'voice message';
+  const label = kind === 'video' ? 'video message' : kind === 'file' ? 'file' : 'voice message';
   const limit = media.MEDIA_LIMITS[kind];
   if (blob.size > limit) {
     const message = `That ${label} is ${media.formatBytes(blob.size)}; the limit is ${media.formatBytes(limit)}.`;
@@ -1596,7 +1771,10 @@ async function uploadAndSend({ kind, blob, mimeType, durationMs }) {
       key: sealed.mediaKey,
       iv: sealed.mediaIv,
       kind,
-      mime: mimeType || (kind === 'video' ? 'video/mp4' : 'audio/webm'),
+      // The name never leaves the device in the clear: it rides inside the
+      // end-to-end encrypted envelope, like the text of a message.
+      name: name || '',
+      mime: mimeType || (kind === 'video' ? 'video/mp4' : kind === 'file' ? 'application/octet-stream' : 'audio/webm'),
       sizeBytes: uploaded.sizeBytes || sealed.ciphertext.length,
       durationMs: Math.round(durationMs || 0),
     };
@@ -1604,7 +1782,11 @@ async function uploadAndSend({ kind, blob, mimeType, durationMs }) {
     const message = await messenger.sendText(peerId, '', { media: descriptor });
     addMessageToChat(peerId, message);
     // Keep our own copy, so playing it back needs no download.
-    state.mediaCache.set(descriptor.id, { url: URL.createObjectURL(blob), mime: descriptor.mime });
+    state.mediaCache.set(descriptor.id, {
+      url: URL.createObjectURL(blob),
+      blob,
+      mime: descriptor.mime,
+    });
     renderChat();
     hideUpload();
     sounds.play('message_send');
@@ -1860,6 +2042,11 @@ function wireMediaEvents() {
     announce('Cancelling the upload');
     activeUpload.abort();
   });
+
+  $('btn-attach').addEventListener('click', () => openFilePicker());
+  $('file-input').addEventListener('change', (event) => handleFileChosen(event));
+  $('btn-file-send').addEventListener('click', () => void sendPendingFile());
+  $('btn-file-cancel').addEventListener('click', () => cancelFile());
 
   $('btn-video').addEventListener('click', () => openVideoPicker('camera'));
   $('btn-video-gallery').addEventListener('click', () => openVideoPicker('gallery'));

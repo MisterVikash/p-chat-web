@@ -1,0 +1,811 @@
+/**
+ * P-Chat voice and video calls.
+ *
+ * Signalling rides the existing end-to-end encrypted message channel: a call
+ * control message is an ordinary sealed text envelope with a fixed prefix, so
+ * the server still sees nothing but ciphertext and needs no new route. That also
+ * gives the media path its integrity for free: the SDP (and therefore the DTLS
+ * fingerprints) travels inside the E2EE envelope, so a hostile server cannot
+ * swap it. Each side also sends its own fingerprint next to the SDP and compares
+ * it with the one in the received SDP before accepting the call.
+ *
+ * Media is plain WebRTC (DTLS-SRTP), so it is already end-to-end encrypted
+ * between the two browsers; a TURN relay would only forward packets it cannot
+ * read. TURN is a fallback for restrictive networks and is configured in
+ * ICE_SERVERS below.
+ */
+
+export const CONTROL_PREFIX = 'PCHATCALL/1 ';
+
+const RING_TIMEOUT_MS = 45000;
+const ICE_FAIL_GRACE_MS = 12000;
+const CONNECT_TIMEOUT_MS = 25000;
+
+/** Free STUN servers. Add a TURN entry here the day one is available. */
+const ICE_SERVERS = [
+  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+  { urls: ['stun:stun.cloudflare.com:3478'] },
+  // TURN slot, kept empty on purpose: with no TURN only direct connections
+  // work. Shape of an entry:
+  // { urls: ['turn:HOST:443?transport=tcp'], username: '...', credential: '...' }
+];
+
+const FINGERPRINT_RE = /^a=fingerprint:\s*(\S+)\s+([0-9A-Fa-f:]{32,})/gm;
+
+/** All DTLS fingerprints present in an SDP, normalised to lower case hex. */
+function fingerprintsOf(sdp) {
+  const out = [];
+  if (!sdp) return out;
+  FINGERPRINT_RE.lastIndex = 0;
+  let match;
+  while ((match = FINGERPRINT_RE.exec(sdp))) out.push(match[2].replace(/:/g, '').toLowerCase());
+  return out;
+}
+
+function randomCallId() {
+  const bytes = new Uint8Array(9);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function formatDuration(ms) {
+  const total = Math.max(0, Math.round(ms / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  if (minutes === 0) return `${seconds} second${seconds === 1 ? '' : 's'}`;
+  return `${minutes} minute${minutes === 1 ? '' : 's'} ${seconds} second${seconds === 1 ? '' : 's'}`;
+}
+
+/** Short ring tone built with WebAudio, so no audio file has to ship. */
+class Ringer {
+  constructor() {
+    this.context = null;
+    this.timer = null;
+    this.kind = null;
+  }
+
+  async start(kind) {
+    this.stop();
+    this.kind = kind;
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      if (!this.context) this.context = new Ctx();
+      if (this.context.state === 'suspended') await this.context.resume();
+    } catch {
+      return;
+    }
+    const beep = () => this.beep();
+    beep();
+    // Incoming rings twice as fast as the ringback the caller hears.
+    this.timer = setInterval(beep, kind === 'incoming' ? 1800 : 3000);
+  }
+
+  beep() {
+    const ctx = this.context;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const tones = this.kind === 'incoming' ? [880, 660] : [440];
+    tones.forEach((frequency, index) => {
+      const oscillator = ctx.createOscillator();
+      const gain = ctx.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.value = frequency;
+      gain.gain.setValueAtTime(0.0001, now + index * 0.45);
+      gain.gain.exponentialRampToValueAtTime(0.12, now + index * 0.45 + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + index * 0.45 + 0.4);
+      oscillator.connect(gain).connect(ctx.destination);
+      oscillator.start(now + index * 0.45);
+      oscillator.stop(now + index * 0.45 + 0.42);
+    });
+  }
+
+  stop() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    this.kind = null;
+  }
+}
+
+/**
+ * One call at a time, per tab. The UI lives in index.html; this class only
+ * fills it in and keeps the screen reader announcements honest.
+ */
+export class CallSession {
+  constructor({ messenger, announce, showAlert, getAccountId, getPeerName, getPeerId }) {
+    this.messenger = messenger;
+    this.announce = announce || (() => {});
+    this.showAlert = showAlert || (() => {});
+    this.getAccountId = getAccountId || (() => null);
+    this.getPeerName = getPeerName || (() => 'the other person');
+    this.getPeerId = getPeerId || (() => null);
+
+    this.state = 'idle';
+    this.callId = null;
+    this.peerId = null;
+    this.video = false;
+    this.pc = null;
+    this.localStream = null;
+    this.remoteStream = null;
+    this.pendingCandidates = [];
+    this.remoteFingerprint = null;
+    this.muted = false;
+    this.cameraOn = false;
+    this.volume = 1;
+    this.startedAt = null;
+    this.connectedAt = null;
+    this.ringTimer = null;
+    this.connectTimer = null;
+    this.durationTimer = null;
+    this.failedTimer = null;
+    this.ringer = new Ringer();
+    this.bound = false;
+    this.lastEndReason = null;
+  }
+
+  // ------------------------------------------------------------------ dom ---
+
+  el(id) {
+    return document.getElementById(id);
+  }
+
+  /** Binds the call buttons. Safe to call once, after the DOM exists. */
+  attach() {
+    if (this.bound) return;
+    this.bound = true;
+
+    this.el('btn-call-audio')?.addEventListener('click', () => this.startCall({ video: false }));
+    this.el('btn-call-video-start')?.addEventListener('click', () => this.startCall({ video: true }));
+    this.el('btn-call-answer')?.addEventListener('click', () => this.answer());
+    this.el('btn-call-decline')?.addEventListener('click', () => this.decline());
+    this.el('btn-call-end')?.addEventListener('click', () => this.end('hangup', true));
+    this.el('btn-call-mute')?.addEventListener('click', () => this.toggleMute());
+    this.el('btn-call-camera')?.addEventListener('click', () => this.toggleCamera());
+    this.el('btn-call-speaker')?.addEventListener('click', () => this.toggleSpeaker());
+    this.el('btn-call-volume-down')?.addEventListener('click', () => this.changeVolume(-0.2));
+    this.el('btn-call-volume-up')?.addEventListener('click', () => this.changeVolume(0.2));
+    this.el('btn-call-time')?.addEventListener('click', () => this.announceDuration());
+
+    // Escape declines a ringing call. It never hangs up an active call: Escape
+    // already means "back to the chat list" elsewhere in the app.
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      if (this.state === 'incoming') {
+        event.preventDefault();
+        this.decline();
+      }
+    });
+  }
+
+  setStatus(text) {
+    const status = this.el('call-status');
+    if (status) status.textContent = text;
+  }
+
+  showPanel(visible) {
+    const panel = this.el('call-panel');
+    if (!panel) return;
+    panel.hidden = !visible;
+  }
+
+  focusPanel() {
+    const panel = this.el('call-panel');
+    if (panel) panel.focus();
+  }
+
+  // ------------------------------------------------------------- signalling ---
+
+  /**
+   * Sends one control message. Always takes the peer and call id explicitly:
+   * a "busy" answer belongs to the caller's call, not to the call this tab is
+   * already in, and must never overwrite the running call's ids.
+   */
+  async sendControlTo(peerId, callId, type, payload) {
+    if (!peerId) return false;
+    if (!this.messenger || this.messenger.state !== 'online') {
+      this.showAlert('Not connected right now, so the call cannot be set up.');
+      this.announce('Not connected. Call nahi lag payegi.');
+      return false;
+    }
+    const body = JSON.stringify({ pchatCall: 1, type, callId, ...payload });
+    try {
+      await this.messenger.sendText(peerId, CONTROL_PREFIX + body);
+      return true;
+    } catch (err) {
+      this.announce(`Call message could not be sent: ${err.message}`);
+      return false;
+    }
+  }
+
+  sendControl(type, payload) {
+    return this.sendControlTo(this.peerId, this.callId, type, payload);
+  }
+
+  /**
+   * Called by app.js for every incoming message before it reaches the chat log.
+   * Returns true when the message was a call control message and was consumed.
+   */
+  handleControl(peerId, text) {
+    if (typeof text !== 'string' || !text.startsWith(CONTROL_PREFIX)) return false;
+    let frame;
+    try {
+      frame = JSON.parse(text.slice(CONTROL_PREFIX.length));
+    } catch {
+      return true;
+    }
+    if (!frame || frame.pchatCall !== 1) return true;
+    void this.onControl(peerId, frame);
+    return true;
+  }
+
+  async onControl(peerId, frame) {
+    switch (frame.type) {
+      case 'invite':
+        return this.onInvite(peerId, frame);
+      case 'answer':
+        return this.onAnswer(peerId, frame);
+      case 'ice':
+        return this.onRemoteCandidate(frame);
+      case 'decline':
+        if (this.callId === frame.callId && (this.state === 'outgoing' || this.state === 'connecting')) {
+          this.finish('declined');
+          this.announce(`${this.getPeerName(peerId)} declined the call.`);
+        }
+        return;
+      case 'busy':
+        if (this.callId === frame.callId && this.state === 'outgoing') {
+          this.finish('busy');
+          this.announce(`${this.getPeerName(peerId)} is on another call.`);
+        }
+        return;
+      case 'end':
+        if (this.callId !== frame.callId) return;
+        return this.finish(frame.reason || 'remote-end', peerId);
+      default:
+        return;
+    }
+  }
+
+  async onRemoteCandidate(frame) {
+    if (this.callId !== frame.callId || !frame.candidate) return;
+    if (!this.pc || !this.pc.remoteDescription) {
+      this.pendingCandidates.push(frame.candidate);
+      return;
+    }
+    try {
+      await this.pc.addIceCandidate(frame.candidate);
+    } catch {
+      /* a candidate for a gone connection is not an error worth showing */
+    }
+  }
+
+  async flushCandidates() {
+    const queued = this.pendingCandidates;
+    this.pendingCandidates = [];
+    for (const candidate of queued) {
+      try {
+        await this.pc.addIceCandidate(candidate);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  // ------------------------------------------------------------ peer setup ---
+
+  /**
+   * One connection shape for audio and video: both directions are negotiated up
+   * front, so switching the camera on later is a replaceTrack and needs no
+   * renegotiation (and no extra round trip over the message channel).
+   */
+  createPeer({ precreate = false } = {}) {
+    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS, iceCandidatePoolSize: 2 });
+    this.pc = pc;
+
+    // The caller lays down both m-lines itself so a later camera switch is only
+    // a replaceTrack. The callee must not: its transceivers come from the
+    // received offer, otherwise the tracks would land on transceivers that the
+    // negotiated session never uses and one direction would stay silent.
+    if (precreate) {
+      pc.addTransceiver('audio', { direction: 'sendrecv' });
+      pc.addTransceiver('video', { direction: 'sendrecv' });
+    }
+
+    pc.addEventListener('icecandidate', (event) => {
+      if (!event.candidate) return;
+      void this.sendControl('ice', { candidate: event.candidate.toJSON() });
+    });
+
+    pc.addEventListener('track', (event) => {
+      this.remoteStream = this.remoteStream || new MediaStream();
+      this.remoteStream.addTrack(event.track);
+      const audio = this.el('call-remote-audio');
+      if (audio) {
+        audio.srcObject = this.remoteStream;
+        audio.volume = this.volume;
+        audio.play().catch(() => {
+          this.announce('Call audio ko browser ne rok diya. Screen par tap karke sunna shuru karo.');
+        });
+      }
+      const video = this.el('call-remote-video');
+      if (video) {
+        video.srcObject = this.remoteStream;
+        if (event.track.kind === 'video') {
+          video.hidden = false;
+          video.play().catch(() => {});
+        }
+      }
+    });
+
+    pc.addEventListener('connectionstatechange', () => this.onConnectionState(pc.connectionState));
+    return pc;
+  }
+
+  async localMedia({ video }) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error('This browser cannot use the microphone.');
+    }
+    const constraints = {
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      video: video ? { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 15, max: 20 } } : false,
+    };
+    return navigator.mediaDevices.getUserMedia(constraints);
+  }
+
+  useLocalTracks(stream) {
+    this.localStream = stream;
+    for (const track of stream.getTracks()) {
+      const sender = this.pc.getTransceivers().find((t) => t.receiver.track.kind === track.kind)?.sender;
+      if (sender) sender.replaceTrack(track);
+    }
+  }
+
+  verifyRemoteFingerprint(expected, sdp) {
+    if (!expected) return false;
+    const normalised = String(expected).replace(/:/g, '').toLowerCase();
+    return fingerprintsOf(sdp).includes(normalised);
+  }
+
+  // ------------------------------------------------------------- out / in ---
+
+  async startCall({ video = false } = {}) {
+    const peerId = this.getPeerId();
+    if (!peerId) {
+      this.announce('Open a chat first, then start the call.');
+      return;
+    }
+    if (this.state !== 'idle') {
+      this.announce('Ek call pehle se chal rahi hai.');
+      return;
+    }
+
+    this.peerId = peerId;
+    this.callId = randomCallId();
+    this.video = Boolean(video);
+    this.muted = false;
+    this.cameraOn = Boolean(video);
+    this.remoteStream = new MediaStream();
+    this.pendingCandidates = [];
+    this.lastEndReason = null;
+
+    const name = this.getPeerName(peerId);
+    this.setState('outgoing');
+    this.showPanel(true);
+    this.setStatus(`Calling ${name}…`);
+    this.el('call-peer').textContent = name;
+    this.el('call-incoming').hidden = true;
+    this.el('call-active').hidden = false;
+    this.el('call-remote-video').hidden = true;
+    this.announce(video ? `Video call to ${name}. Calling.` : `Calling ${name}.`);
+    this.el('btn-call-end')?.focus();
+
+    try {
+      const stream = await this.localMedia({ video: this.video });
+      this.createPeer({ precreate: true });
+      this.useLocalTracks(stream);
+      const offer = await this.pc.createOffer();
+      await this.pc.setLocalDescription(offer);
+      const sent = await this.sendControl('invite', {
+        video: this.video,
+        sdp: this.pc.localDescription.sdp,
+        fp: fingerprintsOf(this.pc.localDescription.sdp)[0] || null,
+      });
+      if (!sent) {
+        this.finish('send-failed');
+        return;
+      }
+    } catch (err) {
+      this.showAlert(`Call could not start: ${err.message}`);
+      this.announce(`Call shuru nahi hui: ${err.message}`);
+      this.finish('media-failed');
+      return;
+    }
+
+    this.ringer.start('ringback');
+    this.ringTimer = setTimeout(() => {
+      if (this.state === 'outgoing') {
+        void this.sendControl('end', { reason: 'no-answer' });
+        this.finish('no-answer');
+        this.announce(`${name} did not answer.`);
+      }
+    }, RING_TIMEOUT_MS);
+    this.connectTimer = setTimeout(() => {
+      if (this.state === 'outgoing' || this.state === 'connecting') {
+        this.announce('Call connect nahi ho payi. Dono log alag network par hain.');
+        void this.sendControl('end', { reason: 'no-connection' });
+        this.finish('no-connection');
+      }
+    }, CONNECT_TIMEOUT_MS);
+  }
+
+  async onInvite(peerId, frame) {
+    if (this.state !== 'idle') {
+      if (this.state === 'outgoing' && this.peerId === peerId) {
+        // Both pressed call at the same moment: the lower account id keeps its
+        // outgoing call, the other side answers the incoming one.
+        const mine = String(this.getAccountId() || '');
+        if (mine && mine < String(peerId)) {
+          void this.sendControl('busy', {});
+          return;
+        }
+        this.finish('glare');
+      } else {
+        await this.sendControlTo(peerId, frame.callId, 'busy', {});
+        return;
+      }
+    }
+
+    if (!frame.sdp) return;
+    this.callId = frame.callId;
+    this.peerId = peerId;
+    this.video = Boolean(frame.video);
+    this.remoteFingerprint = frame.fp || null;
+    this.remoteStream = new MediaStream();
+    this.pendingCandidates = [];
+    this.offerSdp = frame.sdp;
+    this.muted = false;
+    this.cameraOn = false;
+    this.lastEndReason = null;
+
+    const name = this.getPeerName(peerId);
+    this.setState('incoming');
+    this.showPanel(true);
+    this.setStatus(`Incoming ${this.video ? 'video ' : ''}call from ${name}`);
+    this.el('call-peer').textContent = name;
+    this.el('call-incoming').hidden = false;
+    this.el('call-active').hidden = true;
+    this.el('call-remote-video').hidden = true;
+    const status = this.el('call-status');
+    if (status) status.setAttribute('aria-live', 'assertive');
+    this.announce(
+      `Incoming ${this.video ? 'video ' : ''}call from ${name}. Press Enter to answer, Escape to decline.`,
+    );
+    if (navigator.vibrate) {
+      try {
+        navigator.vibrate([400, 300, 400, 300, 400]);
+      } catch {
+        /* vibration is a bonus, never a requirement */
+      }
+    }
+    await this.ringer.start('incoming');
+    this.el('btn-call-answer')?.focus();
+    this.ringTimer = setTimeout(() => {
+      if (this.state === 'incoming') {
+        void this.sendControl('end', { reason: 'missed' });
+        this.finish('missed');
+        this.announce(`Missed call from ${name}.`);
+      }
+    }, RING_TIMEOUT_MS);
+  }
+
+  async answer() {
+    if (this.state !== 'incoming') return;
+    this.setState('connecting');
+    this.ringer.stop();
+    if (this.ringTimer) clearTimeout(this.ringTimer);
+    this.ringTimer = null;
+    this.setStatus('Connecting…');
+    this.el('call-incoming').hidden = true;
+    this.el('call-active').hidden = false;
+    const status = this.el('call-status');
+    if (status) status.setAttribute('aria-live', 'polite');
+    this.announce('Answering. Connecting.');
+
+    try {
+      const stream = await this.localMedia({ video: this.video });
+      this.createPeer();
+      await this.pc.setRemoteDescription({ type: 'offer', sdp: this.offerSdp });
+      // Chrome builds transceivers from a remote offer as recvonly, so an answer
+      // would carry our voice nowhere. The offer is sendrecv, so it is legal for
+      // the answer to send too.
+      for (const transceiver of this.pc.getTransceivers()) {
+        if (transceiver.direction === 'recvonly') transceiver.direction = 'sendrecv';
+      }
+      this.useLocalTracks(stream);
+      if (this.video) this.cameraOn = true;
+      if (!this.verifyRemoteFingerprint(this.remoteFingerprint, this.offerSdp)) {
+        await this.sendControl('end', { reason: 'fingerprint' });
+        this.finish('fingerprint');
+        this.announce('Call rok di: fingerprint match nahi hua.');
+        return;
+      }
+      const answer = await this.pc.createAnswer();
+      await this.pc.setLocalDescription(answer);
+      await this.sendControl('answer', {
+        sdp: this.pc.localDescription.sdp,
+        fp: fingerprintsOf(this.pc.localDescription.sdp)[0] || null,
+      });
+      await this.flushCandidates();
+    } catch (err) {
+      await this.sendControl('end', { reason: 'media-failed' });
+      this.finish('media-failed');
+      this.announce(`Call answer nahi ho payi: ${err.message}`);
+      return;
+    }
+
+    this.connectTimer = setTimeout(() => {
+      if (this.state === 'connecting') {
+        this.announce('Call connect nahi ho payi. Dono log alag network par hain.');
+        void this.sendControl('end', { reason: 'no-connection' });
+        this.finish('no-connection');
+      }
+    }, CONNECT_TIMEOUT_MS);
+    this.el('call-panel')?.focus();
+  }
+
+  async onAnswer(peerId, frame) {
+    if (this.callId !== frame.callId || !this.pc || this.state !== 'outgoing') return;
+    if (!frame.sdp) return;
+    this.setState('connecting');
+    this.ringer.stop();
+    if (this.ringTimer) clearTimeout(this.ringTimer);
+    this.ringTimer = null;
+    this.setStatus('Connecting…');
+    this.announce('Answered. Connecting.');
+
+    try {
+      await this.pc.setRemoteDescription({ type: 'answer', sdp: frame.sdp });
+      if (!this.verifyRemoteFingerprint(frame.fp, frame.sdp)) {
+        await this.sendControl('end', { reason: 'fingerprint' });
+        this.finish('fingerprint');
+        this.announce('Call rok di: fingerprint match nahi hua.');
+        return;
+      }
+      await this.flushCandidates();
+    } catch (err) {
+      this.announce(`Call connect nahi hui: ${err.message}`);
+      this.finish('setup-failed');
+    }
+  }
+
+  onConnectionState(next) {
+    if (next === 'connected') {
+      if (this.connectTimer) clearTimeout(this.connectTimer);
+      this.connectTimer = null;
+      this.connectedAt = this.connectedAt || Date.now();
+      this.setState('active');
+      this.setStatus(this.video ? 'Video call in progress' : 'Call in progress');
+      this.announce('Connected. Call shuru.');
+      this.startDurationTimer();
+      return;
+    }
+
+    if (next === 'disconnected') {
+      this.setStatus('Connection unstable, reconnecting…');
+      this.announce('Connection kamzor hai. Reconnect kar rahe hain.');
+      return;
+    }
+
+    if (next === 'failed') {
+      this.setStatus('Connection lost');
+      this.announce('Connection chali gayi.');
+      if (!this.failedTimer) {
+        this.failedTimer = setTimeout(() => {
+          if (this.state === 'active' || this.state === 'connecting') this.finish('connection-lost');
+        }, ICE_FAIL_GRACE_MS);
+      }
+    }
+  }
+
+  startDurationTimer() {
+    this.stopDurationTimer();
+    const tick = () => {
+      const target = this.el('call-duration');
+      if (target && this.connectedAt) target.textContent = formatDuration(Date.now() - this.connectedAt);
+    };
+    tick();
+    this.durationTimer = setInterval(tick, 1000);
+  }
+
+  stopDurationTimer() {
+    if (this.durationTimer) clearInterval(this.durationTimer);
+    this.durationTimer = null;
+  }
+
+  announceDuration() {
+    if (!this.connectedAt) {
+      this.announce('Call abhi connect nahi hui.');
+      return;
+    }
+    this.announce(`Call chal rahi hai: ${formatDuration(Date.now() - this.connectedAt)}.`);
+  }
+
+  // ---------------------------------------------------------------- controls ---
+
+  toggleMute() {
+    if (!this.localStream) return;
+    this.muted = !this.muted;
+    for (const track of this.localStream.getAudioTracks()) track.enabled = !this.muted;
+    const button = this.el('btn-call-mute');
+    if (button) button.setAttribute('aria-pressed', String(this.muted));
+    this.announce(this.muted ? 'Mute on. Aapki awaaz nahi ja rahi.' : 'Mute off. Aapki awaaz ja rahi hai.');
+  }
+
+  async toggleCamera() {
+    if (this.state !== 'active' && this.state !== 'connecting') return;
+    const sender = this.pc?.getTransceivers().find((t) => t.receiver.track.kind === 'video')?.sender;
+    if (!sender) return;
+
+    if (this.cameraOn) {
+      sender.replaceTrack(null);
+      for (const track of this.localStream?.getVideoTracks() || []) {
+        track.stop();
+        this.localStream.removeTrack(track);
+      }
+      this.cameraOn = false;
+      this.video = false;
+      this.el('call-remote-video').hidden = true;
+      this.el('btn-call-camera')?.setAttribute('aria-pressed', 'false');
+      this.announce('Camera band. Sirf awaaz ja rahi hai.');
+      return;
+    }
+
+    this.announce('Camera on kar rahe hain. Video lagbhag 8 MB per minute data lega.');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 15, max: 20 } },
+      });
+      const track = stream.getVideoTracks()[0];
+      this.localStream?.addTrack(track);
+      await sender.replaceTrack(track);
+      this.cameraOn = true;
+      this.video = true;
+      this.el('btn-call-camera')?.setAttribute('aria-pressed', 'true');
+      this.setStatus('Video call in progress');
+      this.announce('Camera on. Video ja raha hai.');
+    } catch (err) {
+      this.announce(`Camera nahi khuli: ${err.message}`);
+    }
+  }
+
+  async toggleSpeaker() {
+    const audio = this.el('call-remote-audio');
+    if (!audio) return;
+    if (typeof audio.setSinkId !== 'function') {
+      this.announce('Is browser mein speaker badalne ka option nahi hai. Volume se kaam chalao.');
+      return;
+    }
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const outputs = devices.filter((device) => device.kind === 'audiooutput');
+      if (outputs.length < 2) {
+        this.announce('Ek hi speaker mila, badalne ke liye kuch nahi hai.');
+        return;
+      }
+      const next = audio.sinkId === outputs[0].deviceId ? outputs[1].deviceId : outputs[0].deviceId;
+      await audio.setSinkId(next);
+      const label = outputs.find((device) => device.deviceId === next)?.label || 'doosra speaker';
+      this.announce(`Awaaz ab ${label} par hai.`);
+    } catch (err) {
+      this.announce(`Speaker badal nahi paye: ${err.message}`);
+    }
+  }
+
+  changeVolume(delta) {
+    const audio = this.el('call-remote-audio');
+    if (!audio) return;
+    this.volume = Math.min(1, Math.max(0, Math.round((this.volume + delta) * 10) / 10));
+    audio.volume = this.volume;
+    this.announce(`Volume ${Math.round(this.volume * 100)} percent.`);
+  }
+
+  // ----------------------------------------------------------------- ending ---
+
+  decline() {
+    if (this.state !== 'incoming') return;
+    void this.sendControl('decline', {});
+    const name = this.getPeerName(this.peerId);
+    this.finish('declined-by-me');
+    this.announce(`Call declined. ${name} ko bat gaya.`);
+  }
+
+  end(reason = 'hangup', notifyPeer = false) {
+    if (this.state === 'idle') return;
+    if (notifyPeer) void this.sendControl('end', { reason });
+    this.finish(reason);
+  }
+
+  /** Tears everything down. Safe to call at any time, from any state. */
+  finish(reason, peerIdOverride = null) {
+    const peerId = peerIdOverride || this.peerId;
+    const wasActive = Boolean(this.connectedAt);
+    const duration = this.connectedAt ? Date.now() - this.connectedAt : 0;
+
+    this.ringer.stop();
+    for (const timer of ['ringTimer', 'connectTimer', 'failedTimer']) {
+      if (this[timer]) clearTimeout(this[timer]);
+      this[timer] = null;
+    }
+    this.stopDurationTimer();
+
+    if (this.pc) {
+      try {
+        this.pc.getSenders().forEach((sender) => {
+          try {
+            sender.replaceTrack(null);
+          } catch {
+            /* ignore */
+          }
+        });
+        this.pc.close();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.pc = null;
+
+    for (const track of this.localStream?.getTracks() || []) {
+      try {
+        track.stop();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.localStream = null;
+    this.remoteStream = null;
+    this.pendingCandidates = [];
+    this.remoteFingerprint = null;
+    this.offerSdp = null;
+    this.cameraOn = false;
+    this.muted = false;
+    this.connectedAt = null;
+    this.startedAt = null;
+
+    const audio = this.el('call-remote-audio');
+    if (audio) audio.srcObject = null;
+    const video = this.el('call-remote-video');
+    if (video) {
+      video.srcObject = null;
+      video.hidden = true;
+    }
+    this.el('call-incoming').hidden = true;
+    this.el('call-active').hidden = true;
+    this.el('btn-call-mute')?.setAttribute('aria-pressed', 'false');
+    this.el('btn-call-camera')?.setAttribute('aria-pressed', 'false');
+
+    this.state = 'idle';
+    this.callId = null;
+    this.lastEndReason = reason;
+
+    if (wasActive && reason !== 'declined' && reason !== 'missed' && reason !== 'no-answer') {
+      this.setStatus(`Call ended. ${formatDuration(duration)}`);
+      this.announce(`Call khatam. ${formatDuration(duration)}.`);
+    } else {
+      this.setStatus('Call ended');
+    }
+    this.showPanel(false);
+    const back = this.el('composer');
+    if (back) back.focus();
+    this.peerId = peerId && wasActive ? peerId : null;
+  }
+
+  /** Sign-out or a peer switch: drop any call without announcements. */
+  reset() {
+    if (this.state !== 'idle') this.finish('reset');
+    this.peerId = null;
+  }
+
+  setState(next) {
+    this.state = next;
+  }
+}
