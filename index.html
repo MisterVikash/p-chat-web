@@ -232,6 +232,7 @@
           <button id="btn-group-attach" type="button" aria-describedby="group-attach-hint">
             Attach a file
           </button>
+          <button id="btn-group-record" type="button">Record a voice message</button>
           <input id="group-file" type="file" hidden />
           <p id="group-attach-hint" class="hint">
             The file is locked on this device before it is uploaded, and only the group can open it.
@@ -391,18 +392,6 @@
           </p>
         </div>
 
-        <section id="recorder-panel" class="panel media-panel" hidden aria-labelledby="recorder-title">
-          <h2 id="recorder-title" class="panel-title">Voice message</h2>
-          <p id="recorder-status" class="status" role="status" aria-live="polite"></p>
-          <p id="recorder-time" class="hint" aria-hidden="true"></p>
-          <div class="row">
-            <button id="btn-rec-stop" type="button">Stop recording</button>
-            <button id="btn-rec-send" type="button" class="primary">Send voice message</button>
-            <button id="btn-rec-play" type="button">Play preview</button>
-            <button id="btn-rec-cancel" type="button">Cancel recording</button>
-          </div>
-          <audio id="rec-audio" controls hidden></audio>
-        </section>
 
         <section id="camera-panel" class="panel media-panel" hidden aria-labelledby="camera-title">
           <h2 id="camera-title" class="panel-title">Camera</h2>
@@ -498,6 +487,21 @@
           you back to the chat list.
         </p>
       </section>
+      <!-- The recorder is shared by the chat screen and the group screen, so it
+           lives outside both. -->
+      <section id="recorder-panel" class="panel media-panel" hidden aria-labelledby="recorder-title">
+          <h2 id="recorder-title" class="panel-title">Voice message</h2>
+          <p id="recorder-status" class="status" role="status" aria-live="polite"></p>
+          <p id="recorder-time" class="hint" aria-hidden="true"></p>
+          <div class="row">
+            <button id="btn-rec-stop" type="button">Stop recording</button>
+            <button id="btn-rec-send" type="button" class="primary">Send voice message</button>
+            <button id="btn-rec-play" type="button">Play preview</button>
+            <button id="btn-rec-cancel" type="button">Cancel recording</button>
+          </div>
+          <audio id="rec-audio" controls hidden></audio>
+        </section>
+
       <!-- A confirmation has to be reachable from every screen, so it lives
            outside the individual views. -->
       <section id="confirm-panel" class="panel" hidden aria-labelledby="confirm-title">
@@ -515,6 +519,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-24"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-25"></script>
   </body>
 </html>
