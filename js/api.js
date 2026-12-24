@@ -49,7 +49,17 @@ export class Api {
     if (!response.ok) {
       const code = (data && (data.code || data.error)) || `HTTP_${response.status}`;
       const message = (data && data.message) || `Request failed (${response.status})`;
-      throw new ApiError(code, message, response.status, data && data.details);
+      const error = new ApiError(code, message, response.status, data && data.details);
+      // A suspended account gets one answer from every route. Tell the page once,
+      // from wherever it happens, so the app closes instead of showing a dozen
+      // "could not be loaded" lines.
+      const suspendedUntil = error.details && Number(error.details.suspendedUntil);
+      if (response.status === 403 && suspendedUntil) {
+        if (typeof window.__pchatSuspended === 'function') {
+          window.__pchatSuspended(suspendedUntil);
+        }
+      }
+      throw error;
     }
     return data;
   }

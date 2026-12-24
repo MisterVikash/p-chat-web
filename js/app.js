@@ -637,10 +637,7 @@ async function signInWithDevAccount(name) {
     const suspendedUntil =
       err instanceof ApiError && err.details && Number(err.details.suspendedUntil);
     if (suspendedUntil) {
-      const when = new Date(suspendedUntil).toLocaleString();
-      const text = `This account is suspended until ${when}. The app stays closed until then.`;
-      showAlert(text);
-      announce(text);
+      enterSuspended(suspendedUntil);
       return;
     }
     const message = err instanceof ApiError ? `${err.code}: ${err.message}` : err.message;
@@ -2206,6 +2203,29 @@ async function markReport(reportId, status) {
     announce(text);
   }
 }
+
+/**
+ * The whole app closes for a suspended account: every view, every panel and the
+ * tab bar go away, and one line says until when. api.js calls this from the
+ * first 403 it sees, so it lands wherever the person happens to be.
+ */
+function enterSuspended(until) {
+  const when = new Date(Number(until)).toLocaleString();
+  const text = `This account is suspended until ${when}. The app stays closed until then.`;
+  for (const el of document.querySelectorAll('.view')) el.hidden = true;
+  for (const el of document.querySelectorAll('.panel')) el.hidden = true;
+  const tabs = $('tabs');
+  if (tabs) tabs.hidden = true;
+  const line = $('suspended-line');
+  if (line) line.textContent = text;
+  const view = $('view-suspended');
+  if (view) view.hidden = false;
+  const title = $('suspended-title');
+  if (title) title.focus();
+  announce(text);
+}
+
+window.__pchatSuspended = (until) => enterSuspended(until);
 
 async function loadHome() {
   if (!state.session) return;
