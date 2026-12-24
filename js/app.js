@@ -1578,6 +1578,7 @@ function wireEvents() {
   $('btn-group-members').addEventListener('click', () => showGroupMembers());
   $('btn-group-add-people').addEventListener('click', () => openGroupAddPeople());
   $('btn-group-admin-delete')?.addEventListener('click', () => confirmAdminDeleteGroup());
+  $('btn-group-clear-chat')?.addEventListener('click', () => clearCurrentGroupChat());
   $('btn-group-rename').addEventListener('click', () => openGroupRename());
   $('btn-group-rename-save').addEventListener('click', () => void saveGroupRename());
   $('btn-group-rename-close').addEventListener('click', () => closeGroupRename());
@@ -1743,6 +1744,8 @@ state.groupMessages = new Map();
 state.groupRaw = new Map();
 // The admin's People screen.
 state.people = [];
+// Which member answered the history sync for a group, so the line can say so.
+state.groupHistorySource = new Map();
 
 function formatNoticeDate(ms) {
   if (!ms) return '';
@@ -3830,6 +3833,17 @@ async function openGroupScreen(groupId) {
   showView('group');
   refreshGroupComposerButton();
   renderGroupLog();
+  const sourceNode = $('group-history-source');
+  const knownSource = state.groupHistorySource.get(groupId);
+  if (sourceNode) {
+    if (knownSource) {
+      sourceNode.textContent = `History came from ${peerName(knownSource)}.`;
+      sourceNode.hidden = false;
+    } else {
+      sourceNode.hidden = true;
+      sourceNode.textContent = '';
+    }
+  }
   announce(`Group ${group.name} open. ${count} members.`);
   await loadGroupHistory(groupId);
   $('group-log')?.focus();
@@ -4018,6 +4032,36 @@ async function receiveGroupMessage(peerId, payload) {
   announce(`New message in the group ${group.name}.`);
 }
 
+/** Clears a group's messages on this device only, same as a one-to-one chat. */
+function clearCurrentGroupChat() {
+  const groupId = state.currentGroup;
+  const group = knownGroups()[groupId];
+  if (!groupId || !group) return;
+  const name = group.name || 'this group';
+  askConfirm({
+    title: `Clear the chat in ${name}?`,
+    text:
+      `This deletes the messages on this device only. Everyone else in the group keeps their own copy. ` +
+      `This cannot be undone.`,
+    yesLabel: `Clear this group's chat`,
+    onYes: () => {
+      state.groupRaw.set(groupId, []);
+      state.groupMessages.set(groupId, []);
+      if (state.session) store.saveGroupMessages(state.session.accountId, groupId, []);
+      const source = $('group-history-source');
+      if (source) {
+        source.hidden = true;
+        source.textContent = '';
+      }
+      state.groupHistorySource.delete(groupId);
+      renderGroupLog();
+      closeConfirm({ focusBack: false });
+      announce(`The chat in ${name} is cleared on this device. Everyone else still has their copy.`);
+      $('group-log')?.focus();
+    },
+  });
+}
+
 /** The admin removed a group: it leaves the list, what is here stays here. */
 function handleGroupDeleted(payload) {
   const groupId = payload.groupId;
@@ -4086,6 +4130,18 @@ function confirmAdminDeleteGroup() {
   });
 }
 
+/** Says once, in the group screen, which member the history came from. */
+function showGroupHistorySource(groupId) {
+  const node = $('group-history-source');
+  if (!node) return;
+  const from = state.groupHistorySource.get(groupId);
+  if (!from || state.currentGroup !== groupId) return;
+  const text = `History came from ${peerName(from)}.`;
+  node.textContent = text;
+  node.hidden = false;
+  announce(text);
+}
+
 /** Asks one member for the history this device is missing. */
 async function requestGroupHistory(groupId, peerId) {
   const raw = groupRawEntries(groupId);
@@ -4137,6 +4193,7 @@ async function receiveHistoryBatch(peerId, payload) {
   const groupId = payload.groupId;
   const group = knownGroups()[groupId];
   if (!group || !Array.isArray(payload.messages)) return;
+  const hadHistory = groupRawEntries(groupId).length > 0;
   for (const entry of payload.messages) {
     if (!entry || !entry.id || !entry.iv || !entry.ciphertext) continue;
     saveGroupEntry(groupId, {
@@ -4148,6 +4205,10 @@ async function receiveHistoryBatch(peerId, payload) {
     });
   }
   await rebuildGroupView(groupId);
+  if (!hadHistory && payload.messages.length > 0) {
+    state.groupHistorySource.set(groupId, peerId);
+    showGroupHistorySource(groupId);
+  }
   if (payload.more) {
     const raw = groupRawEntries(groupId);
     const last = raw.length ? raw[raw.length - 1] : null;
