@@ -84,14 +84,6 @@
           <ul id="announcement-list" class="list notices" aria-label="Notifications from the app"></ul>
         </div>
 
-        <section id="home-more-panel" class="panel" hidden aria-labelledby="home-more-title">
-          <div class="panel-head">
-            <h2 id="home-more-title" class="panel-title">More options</h2>
-            <button id="btn-home-more-close" type="button">Close more options</button>
-          </div>
-          <p class="note">Admin controls and app settings will live here.</p>
-        </section>
-
         <p id="announce-open-wrap" hidden>
           <button id="btn-announce-open" type="button" aria-expanded="false" aria-controls="announce-compose">
             Send a notification to everyone
@@ -117,15 +109,9 @@
           </form>
         </section>
 
-        <p id="home-more-wrap" hidden>
-          <button id="btn-home-more" type="button" aria-expanded="false" aria-controls="home-more-panel">
-            More options
-          </button>
-        </p>
-
         <section id="home-more-panel" class="panel" hidden aria-labelledby="home-more-title">
           <div class="panel-head">
-            <h2 id="home-more-title" class="panel-title">More options</h2>
+            <h2 id="home-more-title" class="panel-title" tabindex="-1">More options</h2>
             <button id="btn-home-more-close" type="button">Close more options</button>
           </div>
 
@@ -664,6 +650,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-41"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-42"></script>
   </body>
 </html>
