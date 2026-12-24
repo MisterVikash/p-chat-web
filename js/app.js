@@ -1353,6 +1353,11 @@ async function beginRecording(mode) {
     return;
   }
 
+  // The button is the one control that matters while recording, so it keeps
+  // the focus. Nothing jumps to Cancel: a keyboard user should never be one
+  // stray Tab away from throwing the recording away.
+  if (document.activeElement !== $('btn-record')) $('btn-record').focus();
+
   // From here until stop the app stays silent on purpose.
   setRecordStatus('Recording. Nothing is announced until you stop.', { live: false });
   $('recorder-time').textContent = '0:00';
@@ -1363,7 +1368,7 @@ async function beginRecording(mode) {
   $('btn-rec-play').disabled = true;
 }
 
-async function finishRecording({ auto = false } = {}) {
+async function finishRecording({ auto = false, sendNow = false } = {}) {
   if (!recorder) return;
   stopRecordTimer();
   const result = await recorder.stop();
@@ -1394,6 +1399,7 @@ async function finishRecording({ auto = false } = {}) {
   setRecordStatus(summary, { live: true });
   announce(summary);
   $('btn-rec-send').focus();
+  if (sendNow) await sendPendingVoice();
 }
 
 async function cancelRecording() {
@@ -1637,7 +1643,7 @@ async function sendPendingVoice() {
   if (ok) {
     clearPendingVoice();
     setRecordStatus('Voice message sent.', { live: true });
-    $('btn-record').focus();
+    $('composer').focus();
   } else {
     $('btn-rec-send').disabled = false;
     setRecordStatus('The voice message was not sent. Press Send voice message to try again.', { live: true });
@@ -1801,6 +1807,28 @@ function wireMediaEvents() {
       return;
     }
     toggleRecordingByTap();
+  });
+
+  // Alt and R is the whole voice flow from the keyboard: the first press starts
+  // recording, the second stops it and sends it with no confirmation step.
+  // It works wherever the focus happens to be.
+  document.addEventListener('keydown', (event) => {
+    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key !== 'r' && event.key !== 'R') return;
+    event.preventDefault();
+    if (recorder && recorder.isRecording) {
+      void finishRecording({ sendNow: true });
+      return;
+    }
+    if (recorder) {
+      announce('The recording is still starting. Press Alt and R again in a moment.');
+      return;
+    }
+    if (pendingVoice) {
+      void sendPendingVoice();
+      return;
+    }
+    void beginRecording('tap');
   });
 
   $('btn-rec-stop').addEventListener('click', () => void finishRecording());
