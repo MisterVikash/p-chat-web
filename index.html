@@ -229,6 +229,13 @@
             <p class="hint">Enter sends. Shift and Enter starts a new line.</p>
           </div>
           <button id="btn-group-send" type="submit" class="primary">Send to the group</button>
+          <button id="btn-group-attach" type="button" aria-describedby="group-attach-hint">
+            Attach a file
+          </button>
+          <input id="group-file" type="file" hidden />
+          <p id="group-attach-hint" class="hint">
+            The file is locked on this device before it is uploaded, and only the group can open it.
+          </p>
         </form>
       </section>
 
@@ -508,6 +515,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-23"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-24"></script>
   </body>
 </html>
