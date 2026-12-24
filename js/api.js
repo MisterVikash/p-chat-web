@@ -75,10 +75,16 @@ export class Api {
     return this.request('/api/v1/announcements', { method: 'POST', body: { title, message } });
   }
 
-  createReport({ targetAccountId, scope, messageId }) {
+  createReport({ targetAccountId, scope, messageId, groupId, context }) {
     return this.request('/api/v1/reports', {
       method: 'POST',
-      body: { targetAccountId, scope, messageId: messageId || null },
+      body: {
+        targetAccountId,
+        scope,
+        messageId: messageId || null,
+        groupId: groupId || null,
+        context: context || '',
+      },
     });
   }
 
@@ -145,6 +151,17 @@ export class Api {
 
   adminUnverify(accountId) {
     return this.request(`/api/v1/admin/accounts/${accountId}/unverify`, { method: 'POST' });
+  }
+
+  adminSuspend(accountId, until) {
+    return this.request(`/api/v1/admin/accounts/${accountId}/suspend`, {
+      method: 'POST',
+      body: { until },
+    });
+  }
+
+  adminUnsuspend(accountId) {
+    return this.request(`/api/v1/admin/accounts/${accountId}/unsuspend`, { method: 'POST' });
   }
 
   adminDeleteGroup(groupId) {
