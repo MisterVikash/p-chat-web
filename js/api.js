@@ -127,6 +127,30 @@ export class Api {
     });
   }
 
+  adminAccounts() {
+    return this.request('/api/v1/admin/accounts');
+  }
+
+  adminBan(accountId) {
+    return this.request(`/api/v1/admin/accounts/${accountId}/ban`, { method: 'POST' });
+  }
+
+  adminUnban(accountId) {
+    return this.request(`/api/v1/admin/accounts/${accountId}/unban`, { method: 'POST' });
+  }
+
+  adminVerify(accountId) {
+    return this.request(`/api/v1/admin/accounts/${accountId}/verify`, { method: 'POST' });
+  }
+
+  adminUnverify(accountId) {
+    return this.request(`/api/v1/admin/accounts/${accountId}/unverify`, { method: 'POST' });
+  }
+
+  adminDeleteAccount(accountId) {
+    return this.request(`/api/v1/admin/accounts/${accountId}`, { method: 'DELETE' });
+  }
+
   listBlocks() {
     return this.request('/api/v1/blocks');
   }
