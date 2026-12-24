@@ -36,26 +36,6 @@
           or use the local development login below.
         </p>
 
-        <!-- Local development login. Not in the live DOM: it lives in a
-             template and is only cloned in when config.js sets
-             enableDevLogin: true (local builds and tests). -->
-        <template id="dev-login-template">
-        <details id="dev-login" class="panel">
-          <summary>Local development login (no Google account)</summary>
-          <form id="form-dev" novalidate>
-            <div class="field">
-              <label for="dev-name">Display name</label>
-              <input id="dev-name" name="dev-name" type="text" maxlength="64" autocomplete="nickname" required />
-              <p class="hint">Other people see this name in their chat list.</p>
-            </div>
-            <button type="submit" class="primary">Create a local test account</button>
-          </form>
-          <p class="note">
-            Works only while the server runs with <code>AUTH_MODE=dual</code>. It creates a throwaway
-            account on that server.
-          </p>
-        </details>
-        </template>
       </section>
 
       <!-- ----------------------------------------------------------- tabs -->
@@ -515,6 +495,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-21"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-22"></script>
   </body>
 </html>
