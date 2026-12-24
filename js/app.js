@@ -634,6 +634,15 @@ async function signInWithDevAccount(name) {
     renderList();
   } catch (err) {
     setSigninBusy(false);
+    const suspendedUntil =
+      err instanceof ApiError && err.details && Number(err.details.suspendedUntil);
+    if (suspendedUntil) {
+      const when = new Date(suspendedUntil).toLocaleString();
+      const text = `This account is suspended until ${when}. The app stays closed until then.`;
+      showAlert(text);
+      announce(text);
+      return;
+    }
     const message = err instanceof ApiError ? `${err.code}: ${err.message}` : err.message;
     showAlert(`Could not sign in: ${message}`);
     announce('Sign in failed');
@@ -1804,6 +1813,11 @@ function wireTabs() {
 }
 
 $('btn-people-refresh')?.addEventListener('click', () => void loadPeople());
+$('btn-suspend-1h')?.addEventListener('click', () => void suspendFor(60 * 60 * 1000));
+$('btn-suspend-2h')?.addEventListener('click', () => void suspendFor(2 * 60 * 60 * 1000));
+$('btn-suspend-10h')?.addEventListener('click', () => void suspendFor(10 * 60 * 60 * 1000));
+$('btn-suspend-custom')?.addEventListener('click', () => suspendUntilPicked());
+$('btn-suspend-close')?.addEventListener('click', () => closeSuspendPanel());
 
 // Home: the notification list sits behind its own button, and More options is
 // its own panel (empty for now, admin controls and settings go there later).
@@ -2058,7 +2072,21 @@ function renderAdminQueue(reports) {
     actioned.disabled = report.status === 'actioned';
     actioned.addEventListener('click', () => void markReport(report.id, 'actioned'));
 
-    row.append(open, reviewed, actioned);
+    const suspend = document.createElement('button');
+    suspend.type = 'button';
+    suspend.textContent = 'Suspend this account';
+    suspend.addEventListener('click', () =>
+      openSuspendPanel({ accountId: report.targetAccountId, name: target }),
+    );
+
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = 'Delete this account';
+    remove.addEventListener('click', () =>
+      confirmDeleteReported({ accountId: report.targetAccountId, name: target }),
+    );
+
+    row.append(open, reviewed, actioned, suspend, remove);
     item.append(heading, meta, row);
     item.setAttribute(
       'aria-label',
@@ -2066,6 +2094,102 @@ function renderAdminQueue(reports) {
     );
     list.append(item);
   }
+}
+
+let suspendTarget = null;
+
+/** The suspension form, opened from a report row. */
+function openSuspendPanel({ accountId, name }) {
+  const panel = $('suspend-panel');
+  if (!panel || !accountId) return;
+  suspendTarget = { accountId, name: name || 'this account' };
+  $('suspend-who').textContent = `Suspending ${suspendTarget.name}.`;
+  $('suspend-status').textContent = '';
+  $('suspend-until').value = '';
+  panel.hidden = false;
+  announce(`Suspend ${suspendTarget.name}. Choose 1 hour, 2 hours, 10 hours, or a date and time.`);
+  $('btn-suspend-1h').focus();
+}
+
+function closeSuspendPanel({ focusBack = true } = {}) {
+  const panel = $('suspend-panel');
+  if (!panel || panel.hidden) return;
+  panel.hidden = true;
+  suspendTarget = null;
+  if (focusBack) $('admin-queue-status')?.focus();
+}
+
+async function suspendFor(ms) {
+  if (!suspendTarget) return;
+  const until = Date.now() + ms;
+  await applySuspension(until);
+}
+
+async function applySuspension(until) {
+  if (!suspendTarget) return;
+  const { accountId, name } = suspendTarget;
+  const status = $('suspend-status');
+  if (!Number.isFinite(until) || until <= Date.now()) {
+    const text = 'Pick a time in the future.';
+    if (status) status.textContent = text;
+    announce(text);
+    return;
+  }
+  try {
+    await api.adminSuspend(accountId, until);
+    const when = new Date(until).toLocaleString();
+    const text = `${name} is suspended until ${when}.`;
+    if (status) status.textContent = text;
+    announce(text);
+    closeSuspendPanel({ focusBack: false });
+    await loadHome();
+  } catch (err) {
+    const text = `The account was not suspended: ${(err && err.message) || 'unknown error'}.`;
+    if (status) status.textContent = text;
+    announce(text);
+  }
+}
+
+function suspendUntilPicked() {
+  const value = $('suspend-until').value;
+  if (!value) {
+    const text = 'Pick a date and time first.';
+    $('suspend-status').textContent = text;
+    announce(text);
+    $('suspend-until').focus();
+    return;
+  }
+  const until = new Date(value).getTime();
+  void applySuspension(until);
+}
+
+/** Deleting the account a report is about, from the queue. */
+function confirmDeleteReported({ accountId, name }) {
+  if (!accountId) return;
+  askConfirm({
+    title: `Delete ${name} for good?`,
+    text:
+      `This cannot be undone. It removes the account and its name. ` +
+      `It removes its devices and keys. ` +
+      `It removes the people it blocked, and who blocked it. ` +
+      `It removes it from every group it is in. ` +
+      `It removes the reports about it. ` +
+      `Messages it already sent stay on other people's phones, and nobody can delete those.`,
+    yesLabel: `Delete ${name}`,
+    onYes: async () => {
+      try {
+        await api.adminDeleteAccount(accountId);
+        closeConfirm({ focusBack: false });
+        announce(`${name} is deleted.`);
+        await loadHome();
+      } catch (err) {
+        const text = `The account was not deleted: ${(err && err.message) || 'unknown error'}.`;
+        const line = $('admin-queue-status');
+        if (line) line.textContent = text;
+        announce(text);
+      }
+    },
+  });
 }
 
 async function markReport(reportId, status) {
@@ -2093,6 +2217,12 @@ async function loadHome() {
       api.myReports(),
       api.whoAmI(),
     ]);
+    if (me && Number(me.suspendedUntil)) {
+      const when = new Date(Number(me.suspendedUntil)).toLocaleString();
+      const text = `This account is suspended until ${when}. The app stays closed until then.`;
+      if (status) status.textContent = text;
+      announce(text);
+    }
     isAdminAccount = Boolean(me && me.isAdmin);
     const peopleTab = $('tab-people');
     if (peopleTab) peopleTab.hidden = !isAdminAccount;
