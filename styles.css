@@ -728,3 +728,11 @@ button[aria-pressed='true'] {
 .composer-row .field { min-width: 0; }
 .composer-row .field textarea { min-height: 44px; }
 .composer-row .hint { font-size: 0.78rem; line-height: 1.2; }
+
+/* A poll inside a message bubble. */
+.poll { display: flex; flex-direction: column; gap: 6px; min-width: 200px; }
+.poll-question { margin: 0; font-weight: 600; }
+.poll-options { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.poll-options button { width: 100%; text-align: left; min-height: 44px; }
+.poll-options button[aria-pressed='true'] { border: 2px solid currentColor; font-weight: 600; }
+.poll-summary { margin: 0; font-size: 0.8rem; color: var(--muted); }

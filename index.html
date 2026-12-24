@@ -336,6 +336,41 @@
           <p id="report-status" class="status" role="status" aria-live="polite"></p>
         </section>
 
+        <section id="poll-panel" class="panel" hidden aria-labelledby="poll-title">
+          <h2 id="poll-title" class="panel-title">New poll</h2>
+          <div class="field">
+            <label for="poll-question">Question</label>
+            <input id="poll-question" type="text" maxlength="140" required />
+          </div>
+          <div class="field">
+            <label for="poll-option-1">Option 1</label>
+            <input id="poll-option-1" type="text" maxlength="60" required />
+          </div>
+          <div class="field">
+            <label for="poll-option-2">Option 2</label>
+            <input id="poll-option-2" type="text" maxlength="60" required />
+          </div>
+          <div class="field">
+            <label for="poll-option-3">Option 3, if you need it</label>
+            <input id="poll-option-3" type="text" maxlength="60" />
+          </div>
+          <div class="field">
+            <label for="poll-option-4">Option 4, if you need it</label>
+            <input id="poll-option-4" type="text" maxlength="60" />
+          </div>
+          <div class="field">
+            <label for="poll-option-5">Option 5, if you need it</label>
+            <input id="poll-option-5" type="text" maxlength="60" />
+          </div>
+          <div class="field">
+            <label for="poll-option-6">Option 6, if you need it</label>
+            <input id="poll-option-6" type="text" maxlength="60" />
+          </div>
+          <p id="poll-status" class="status" role="status" aria-live="polite"></p>
+          <button id="btn-poll-send" type="button" class="primary">Send the poll</button>
+          <button id="btn-poll-close" type="button">Close this form</button>
+        </section>
+
         <section id="search-panel" class="panel" hidden aria-labelledby="search-title">
           <h2 id="search-title" class="panel-title">Search in this chat</h2>
           <div class="field">
@@ -375,6 +410,7 @@
             <li><button id="btn-attach-gallery" type="button">Gallery: photo or video</button></li>
             <li><button id="btn-attach-document" type="button">Document</button></li>
             <li><button id="btn-attach-audio" type="button">Audio, or record a voice message</button></li>
+            <li><button id="btn-attach-poll" type="button">Poll</button></li>
             <li><button id="btn-attach-close" type="button">Close this menu</button></li>
           </ul>
         </form>
@@ -532,6 +568,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-28"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-29"></script>
   </body>
 </html>
