@@ -76,6 +76,11 @@ export function historyResponseControl({ groupId, messages, more }) {
   return encodeControl({ kind: 'history-res', groupId, messages, more: Boolean(more) });
 }
 
+/** The admin removed the group; every member gets one of these. */
+export function deletedControl({ groupId, name }) {
+  return encodeControl({ kind: 'group-deleted', groupId, name: name || 'the group' });
+}
+
 /** A fresh 256-bit key, base64. */
 export function createGroupKey() {
   const raw = crypto.getRandomValues(new Uint8Array(32));
