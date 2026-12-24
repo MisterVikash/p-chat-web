@@ -576,3 +576,15 @@ button[aria-pressed='true'] {
 .more-menu summary {
   cursor: pointer;
 }
+
+/* A panel heading with its close button on the same line. */
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.panel-head .panel-title {
+  margin: 0;
+}

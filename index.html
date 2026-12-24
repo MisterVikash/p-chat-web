@@ -80,8 +80,17 @@
         <p id="home-empty" class="note" hidden>No notifications yet.</p>
         <ul id="announcement-list" class="list notices" aria-label="Notifications from the app"></ul>
 
+        <p id="announce-open-wrap" hidden>
+          <button id="btn-announce-open" type="button" aria-expanded="false" aria-controls="announce-compose">
+            Send a notification to everyone
+          </button>
+        </p>
+
         <section id="announce-compose" class="panel" hidden aria-labelledby="announce-title">
-          <h2 id="announce-title" class="panel-title">Send a notification to everyone</h2>
+          <div class="panel-head">
+            <h2 id="announce-title" class="panel-title">Send a notification to everyone</h2>
+            <button id="btn-announce-close" type="button">Close this form</button>
+          </div>
           <form id="form-announce" novalidate>
             <div class="field">
               <label for="announce-subject">Title</label>
@@ -375,6 +384,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-12"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-13"></script>
   </body>
 </html>
