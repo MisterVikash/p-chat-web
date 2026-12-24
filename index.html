@@ -61,6 +61,7 @@
         <div role="tablist" aria-label="Main sections" class="tablist">
           <button id="tab-home" type="button" role="tab" aria-selected="true" aria-controls="view-home" tabindex="0">Home</button>
           <button id="tab-chats" type="button" role="tab" aria-selected="false" aria-controls="view-list" tabindex="-1">Chats</button>
+          <button id="tab-groups" type="button" role="tab" aria-selected="false" aria-controls="view-groups" tabindex="-1">Groups</button>
           <button id="tab-profile" type="button" role="tab" aria-selected="false" aria-controls="view-profile" tabindex="-1">Profile</button>
         </div>
       </nav>
@@ -149,6 +150,79 @@
 
         <p id="list-empty" class="note" hidden>Nobody else has signed in yet.</p>
         <ul id="chat-list" class="list"></ul>
+      </section>
+
+      <!-- ---------------------------------------------------------- groups -->
+      <section id="view-groups" class="view" hidden aria-labelledby="groups-title">
+        <div class="topbar">
+          <h1 id="groups-title" tabindex="-1">Groups</h1>
+          <div class="topbar-actions">
+            <button id="btn-group-create" type="button" aria-expanded="false" aria-controls="group-create-panel">
+              Create a group
+            </button>
+            <button id="btn-groups-refresh" type="button">Refresh groups</button>
+          </div>
+        </div>
+
+        <p id="groups-status" class="status" role="status" aria-live="polite"></p>
+        <p id="groups-empty" class="note" hidden>You are not in any group yet.</p>
+        <ul id="group-list" class="list" aria-label="Your groups"></ul>
+
+        <section id="group-create-panel" class="panel" hidden aria-labelledby="group-create-title">
+          <div class="panel-head">
+            <h2 id="group-create-title" class="panel-title">Create a group</h2>
+            <button id="btn-group-create-close" type="button">Close this form</button>
+          </div>
+          <form id="form-group-create" novalidate>
+            <div class="field">
+              <label for="group-name">Group name</label>
+              <input id="group-name" type="text" maxlength="60" autocomplete="off" />
+            </div>
+            <fieldset class="field">
+              <legend>Who is in it</legend>
+              <p class="hint">Press a person to add or remove them. Your own name is always included.</p>
+              <ul id="group-members-picker" class="list notices" aria-label="People you can add"></ul>
+            </fieldset>
+            <button id="btn-group-create-submit" type="submit" class="primary">Create the group</button>
+            <p id="group-create-status" class="status" role="status" aria-live="polite"></p>
+          </form>
+        </section>
+      </section>
+
+      <!-- ------------------------------------------------------- group chat -->
+      <section id="view-group" class="view" hidden aria-labelledby="group-title">
+        <div class="topbar">
+          <button id="btn-group-back" type="button">Back to groups</button>
+          <div class="chat-heading">
+            <h1 id="group-title" tabindex="-1">Group</h1>
+            <p id="group-presence" class="status"></p>
+          </div>
+          <button id="btn-group-menu" type="button" aria-expanded="false" aria-controls="group-menu">
+            More options
+          </button>
+        </div>
+
+        <section id="group-menu" class="panel" hidden aria-labelledby="group-menu-title">
+          <h2 id="group-menu-title" class="panel-title">More options</h2>
+          <ul class="menu-list">
+            <li><button id="btn-group-members" type="button">Show the members</button></li>
+            <li><button id="btn-group-leave" type="button">Leave this group</button></li>
+            <li><button id="btn-group-menu-close" type="button">Close more options</button></li>
+          </ul>
+          <ul id="group-member-list" class="list notices" aria-label="Members of this group" hidden></ul>
+          <p id="group-menu-status" class="status" role="status" aria-live="polite"></p>
+        </section>
+
+        <ol id="group-log" class="log" role="log" aria-live="off" aria-label="Group messages" tabindex="0"></ol>
+
+        <form id="form-group-send" class="composer" novalidate>
+          <div class="field">
+            <label for="group-composer">Message to the group</label>
+            <textarea id="group-composer" rows="2" placeholder="Type a message"></textarea>
+            <p class="hint">Enter sends. Shift and Enter starts a new line.</p>
+          </div>
+          <button id="btn-group-send" type="submit" class="primary">Send to the group</button>
+        </form>
       </section>
 
       <!-- --------------------------------------------------------- profile -->
@@ -425,6 +499,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-16"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-18"></script>
   </body>
 </html>
