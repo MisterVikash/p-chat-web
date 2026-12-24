@@ -992,6 +992,7 @@ async function openChat(peerId) {
     announce(`Chat with ${peerName(peerId)} opened. ${count} message${count === 1 ? '' : 's'}.`);
   }
   $('composer').value = '';
+  refreshComposerButton();
 }
 
 function closeChat() {
@@ -1419,11 +1420,17 @@ function wireEvents() {
 
   $('form-send').addEventListener('submit', (event) => {
     event.preventDefault();
+    if ((($('composer').value || '').trim()).length === 0) {
+      // The same button, doing the other job: an empty box means voice.
+      toggleRecordingByTap();
+      return;
+    }
     void sendCurrentMessage();
   });
 
   wireMediaEvents();
 
+  $('composer').addEventListener('input', () => refreshComposerButton());
   $('composer').addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
@@ -1862,6 +1869,7 @@ async function boot() {
   // Wired after the local login exists, so its submit handler is attached in
   // the same pass as every other control.
   wireEvents();
+  refreshComposerButton();
 
 
   const configCheck = validateFirebaseConfig();
@@ -2065,6 +2073,38 @@ function setRecordStatus(text, { live = true } = {}) {
   element.textContent = text;
 }
 
+/**
+ * One button in the composer, like the messenger everyone already knows: it
+ * says Send when there is something to send, and Record voice message when the
+ * box is empty. Never both at once.
+ */
+function setAttachMenuOpen(open) {
+  const menu = $('attach-menu');
+  const button = $('btn-attach');
+  if (!menu || !button) return;
+  menu.hidden = !open;
+  button.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) {
+    announce('What would you like to attach?');
+    $('btn-attach-gallery').focus();
+  } else {
+    button.focus();
+  }
+}
+
+function refreshComposerButton() {
+  const button = $('btn-send');
+  const composer = $('composer');
+  if (!button || !composer) return;
+  const hasText = (composer.value || '').trim().length > 0;
+  const recording = Boolean(recorder);
+  const label = recording ? 'Stop recording' : hasText ? 'Send' : 'Record voice message';
+  if (button.textContent.trim() !== label) button.textContent = label;
+  button.setAttribute('aria-label', label);
+  button.type = recording || !hasText ? 'button' : 'submit';
+  button.dataset.mode = recording ? 'stop' : hasText ? 'send' : 'record';
+}
+
 function setRecordButtonState(recording) {
   const button = $('btn-record');
   button.setAttribute('aria-pressed', recording ? 'true' : 'false');
@@ -2113,6 +2153,7 @@ async function beginRecording(mode) {
   $('btn-rec-send').disabled = true;
   $('btn-rec-play').disabled = true;
   setRecordButtonState(true);
+  refreshComposerButton();
 
   // A spoken warning before the microphone opens. The pause after it is what
   // keeps the screen reader's voice out of the file: the microphone does not
@@ -2165,6 +2206,7 @@ async function finishRecording({ auto = false, sendNow = false } = {}) {
   const result = await recorder.stop();
   recorder = null;
   setRecordButtonState(false);
+  refreshComposerButton();
   $('btn-rec-stop').disabled = true;
 
   if (!result) {
@@ -4002,7 +4044,26 @@ function wireMediaEvents() {
     activeUpload.abort();
   });
 
-  $('btn-attach').addEventListener('click', () => openFilePicker());
+  $('btn-attach').addEventListener('click', () => setAttachMenuOpen($('attach-menu').hidden));
+  $('btn-attach-close').addEventListener('click', () => setAttachMenuOpen(false));
+  $('btn-attach-document').addEventListener('click', () => {
+    setAttachMenuOpen(false);
+    openFilePicker();
+  });
+  $('btn-attach-gallery').addEventListener('click', () => {
+    setAttachMenuOpen(false);
+    $('video-input-gallery').click();
+  });
+  $('btn-attach-audio').addEventListener('click', () => {
+    setAttachMenuOpen(false);
+    state.recordTarget = 'peer';
+    if (recorder) void finishRecording();
+    else void beginRecording('tap');
+  });
+  $('btn-attach-poll').addEventListener('click', () => {
+    setAttachMenuOpen(false);
+    announce('Polls are not ready yet. They come with the next update.');
+  });
   $('file-input').addEventListener('change', (event) => handleFileChosen(event));
   $('btn-file-send').addEventListener('click', () => void sendPendingFile());
   $('btn-file-cancel').addEventListener('click', () => cancelFile());
@@ -4054,7 +4115,9 @@ function wireMediaEvents() {
     void openCameraPanel();
   });
   $('btn-photo-cancel').addEventListener('click', () => cancelPhoto());
-  $('btn-video-gallery').addEventListener('click', () => openVideoPicker('gallery'));
+  // The Gallery entry in the attach menu is the way to a video from the device.
+  const galleryVideo = $('btn-video-gallery');
+  if (galleryVideo) galleryVideo.addEventListener('click', () => openVideoPicker('gallery'));
   $('video-input').addEventListener('change', (event) => void handleVideoChosen(event));
   $('video-input-gallery').addEventListener('change', (event) => void handleVideoChosen(event));
   $('btn-video-send').addEventListener('click', () => void sendPendingVideo());
