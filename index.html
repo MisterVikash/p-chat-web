@@ -345,41 +345,43 @@
         ></ol>
 
         <form id="form-send" class="composer" novalidate>
-          <div class="field">
-            <label for="composer">Message</label>
-            <textarea id="composer" rows="2" placeholder="Type a message"></textarea>
-            <p class="hint">Enter sends. Shift and Enter starts a new line. Escape goes back to the chat list.</p>
+          <div class="composer-row">
+            <button id="btn-attach" type="button" aria-expanded="false" aria-controls="attach-menu" aria-describedby="attach-hint">
+              Attach
+            </button>
+            <div class="field">
+              <label for="composer">Message</label>
+              <textarea id="composer" rows="1" placeholder="Type a message"></textarea>
+              <p class="hint">Enter sends. Shift and Enter starts a new line. Escape goes back to the chat list.</p>
+            </div>
+            <button id="btn-video" type="button" aria-describedby="camera-hint">
+              Camera
+            </button>
+            <button id="btn-send" type="submit" class="primary">Send</button>
           </div>
-          <button id="btn-send" type="submit" class="primary">Send</button>
+          <ul id="attach-menu" class="menu-list" hidden aria-label="What to attach">
+            <li><button id="btn-attach-gallery" type="button">Gallery: photo or video</button></li>
+            <li><button id="btn-attach-document" type="button">Document</button></li>
+            <li><button id="btn-attach-audio" type="button">Audio, or record a voice message</button></li>
+            <li><button id="btn-attach-poll" type="button">Poll</button></li>
+            <li><button id="btn-attach-close" type="button">Close this menu</button></li>
+          </ul>
         </form>
 
         <!-- ------------------------------------------------- voice + video -->
         <div class="media-bar" role="group" aria-label="Voice and video messages">
-          <button id="btn-record" type="button" aria-pressed="false" aria-describedby="record-hint">
+          <!-- The one button in the composer becomes this control when the box is
+               empty. It stays in the page for the keyboard shortcut and for a
+               screen reader that reaches it by name. -->
+          <button id="btn-record" type="button" class="visually-hidden" aria-pressed="false" aria-describedby="record-hint">
             Record voice message
           </button>
-          <button id="btn-video" type="button" aria-describedby="camera-hint">
-            Camera: hold for a video message
-          </button>
-          <button id="btn-video-gallery" type="button">Choose a video from this device</button>
-          <button id="btn-attach" type="button" aria-describedby="attach-hint">Attach a file</button>
           <input id="file-input" type="file" hidden />
           <input id="video-input" type="file" accept="video/*" capture="environment" hidden />
           <input id="video-input-gallery" type="file" accept="video/*" hidden />
-          <p id="camera-hint" class="hint">
-            Hold this button to record a video message. Press it once, or press Enter on it, to open
-            the camera for a photo. Inside the camera you can switch between the front and the back
-            camera, and take the photo with the Take a photo button.
-          </p>
-          <p id="attach-hint" class="hint">
-            Attach a file sends any kind of document, photo or archive, encrypted on this device
-            before it leaves. The limit is 20 MB.
-          </p>
-          <p id="record-hint" class="hint">
-            Hold the record button to record, or press it once to start and press it again to stop.
-            From the keyboard, Alt and R starts recording, and Alt and R again stops it and sends it
-            straight away with no other step.
-          </p>
+          <p id="camera-hint" class="hint">Hold for a video message, or press once for a photo.</p>
+          <p id="attach-hint" class="hint">Anything you attach is locked on this device first. Up to 20 MB.</p>
+          <p id="record-hint" class="hint">Press once to start recording, again to stop. Alt and R does the same.</p>
         </div>
 
         <!-- ------------------------------------------------------------ calls -->
@@ -519,6 +521,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-25"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-26"></script>
   </body>
 </html>

@@ -684,3 +684,47 @@ button[aria-pressed='true'] {
   color: var(--muted);
   margin: 0 0 0.15rem 0.2rem;
 }
+
+/* One row: attach, the box, camera, and the single Send / Voice button. */
+.composer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.composer-row .field { flex: 1 1 auto; }
+.composer-row button { min-height: 48px; white-space: nowrap; }
+.visually-hidden {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* The attach menu floats above the composer instead of pushing it around. */
+#form-send { position: relative; }
+#attach-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  min-width: 240px;
+  max-width: min(90vw, 360px);
+  margin: 0;
+  padding: 8px;
+  list-style: none;
+  background: var(--surface-2, #1b1b1f);
+  border: 1px solid var(--border, #333);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  z-index: 30;
+}
+#attach-menu li { margin: 0 0 4px; }
+#attach-menu button { width: 100%; text-align: left; min-height: 44px; }
+.composer-row { min-width: 0; }
+.composer-row .field { min-width: 0; }
+.composer-row .field textarea { min-height: 44px; }
+.composer-row .hint { font-size: 0.78rem; line-height: 1.2; }
