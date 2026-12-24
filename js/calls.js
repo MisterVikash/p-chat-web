@@ -207,7 +207,7 @@ export class CallSession {
     if (!peerId) return false;
     if (!this.messenger || this.messenger.state !== 'online') {
       this.showAlert('Not connected right now, so the call cannot be set up.');
-      this.announce('Not connected. Call nahi lag payegi.');
+      this.announce('Not connected. The call cannot start.');
       return false;
     }
     const body = JSON.stringify({ pchatCall: 1, type, callId, ...payload });
@@ -348,7 +348,7 @@ export class CallSession {
         audio.srcObject = this.remoteStream;
         audio.volume = this.volume;
         audio.play().catch(() => {
-          this.announce('Call audio ko browser ne rok diya. Screen par tap karke sunna shuru karo.');
+          this.announce('The browser blocked the call audio. Tap the screen to start listening.');
         });
       }
       const video = this.el('call-remote-video');
@@ -399,7 +399,7 @@ export class CallSession {
       return;
     }
     if (this.state !== 'idle') {
-      this.announce('Ek call pehle se chal rahi hai.');
+      this.announce('A call is already running.');
       return;
     }
 
@@ -456,7 +456,7 @@ export class CallSession {
     }, RING_TIMEOUT_MS);
     this.connectTimer = setTimeout(() => {
       if (this.state === 'outgoing' || this.state === 'connecting') {
-        this.announce('Call connect nahi ho payi. Dono log alag network par hain.');
+        this.announce('The call did not connect. The two of you are on different networks.');
         void this.sendControl('end', { reason: 'no-connection' });
         this.finish('no-connection');
       }
@@ -552,7 +552,7 @@ export class CallSession {
       if (!this.verifyRemoteFingerprint(this.remoteFingerprint, this.offerSdp)) {
         await this.sendControl('end', { reason: 'fingerprint' });
         this.finish('fingerprint');
-        this.announce('Call rok di: fingerprint match nahi hua.');
+        this.announce('Call stopped: the fingerprint did not match.');
         return;
       }
       const answer = await this.pc.createAnswer();
@@ -571,7 +571,7 @@ export class CallSession {
 
     this.connectTimer = setTimeout(() => {
       if (this.state === 'connecting') {
-        this.announce('Call connect nahi ho payi. Dono log alag network par hain.');
+        this.announce('The call did not connect. The two of you are on different networks.');
         void this.sendControl('end', { reason: 'no-connection' });
         this.finish('no-connection');
       }
@@ -594,7 +594,7 @@ export class CallSession {
       if (!this.verifyRemoteFingerprint(frame.fp, frame.sdp)) {
         await this.sendControl('end', { reason: 'fingerprint' });
         this.finish('fingerprint');
-        this.announce('Call rok di: fingerprint match nahi hua.');
+        this.announce('Call stopped: the fingerprint did not match.');
         return;
       }
       await this.flushCandidates();
@@ -618,13 +618,13 @@ export class CallSession {
 
     if (next === 'disconnected') {
       this.setStatus('Connection unstable, reconnecting…');
-      this.announce('Connection kamzor hai. Reconnect kar rahe hain.');
+      this.announce('The connection is weak. Reconnecting.');
       return;
     }
 
     if (next === 'failed') {
       this.setStatus('Connection lost');
-      this.announce('Connection chali gayi.');
+      this.announce('The connection dropped.');
       if (!this.failedTimer) {
         this.failedTimer = setTimeout(() => {
           if (this.state === 'active' || this.state === 'connecting') this.finish('connection-lost');
@@ -650,7 +650,7 @@ export class CallSession {
 
   announceDuration() {
     if (!this.connectedAt) {
-      this.announce('Call abhi connect nahi hui.');
+      this.announce('The call has not connected yet.');
       return;
     }
     this.announce(`Call chal rahi hai: ${formatDuration(Date.now() - this.connectedAt)}.`);
@@ -664,7 +664,7 @@ export class CallSession {
     for (const track of this.localStream.getAudioTracks()) track.enabled = !this.muted;
     const button = this.el('btn-call-mute');
     if (button) button.setAttribute('aria-pressed', String(this.muted));
-    this.announce(this.muted ? 'Mute on. Aapki awaaz nahi ja rahi.' : 'Mute off. Aapki awaaz ja rahi hai.');
+    this.announce(this.muted ? 'Mute on. Your voice is not going out.' : 'Mute off. Your voice is going out.');
   }
 
   async toggleCamera() {
@@ -682,7 +682,7 @@ export class CallSession {
       this.video = false;
       this.el('call-remote-video').hidden = true;
       this.el('btn-call-camera')?.setAttribute('aria-pressed', 'false');
-      this.announce('Camera band. Sirf awaaz ja rahi hai.');
+      this.announce('Camera off. Only your voice is going out.');
       return;
     }
 
@@ -698,7 +698,7 @@ export class CallSession {
       this.video = true;
       this.el('btn-call-camera')?.setAttribute('aria-pressed', 'true');
       this.setStatus('Video call in progress');
-      this.announce('Camera on. Video ja raha hai.');
+      this.announce('Camera on. Video is going out.');
     } catch (err) {
       this.announce(`Camera nahi khuli: ${err.message}`);
     }
@@ -708,14 +708,14 @@ export class CallSession {
     const audio = this.el('call-remote-audio');
     if (!audio) return;
     if (typeof audio.setSinkId !== 'function') {
-      this.announce('Is browser mein speaker badalne ka option nahi hai. Volume se kaam chalao.');
+      this.announce('This browser cannot switch speakers. Use the volume.');
       return;
     }
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
       const outputs = devices.filter((device) => device.kind === 'audiooutput');
       if (outputs.length < 2) {
-        this.announce('Ek hi speaker mila, badalne ke liye kuch nahi hai.');
+        this.announce('Only one speaker was found, so there is nothing to switch.');
         return;
       }
       const next = audio.sinkId === outputs[0].deviceId ? outputs[1].deviceId : outputs[0].deviceId;
