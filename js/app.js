@@ -171,6 +171,16 @@ function showView(name) {
 
 // ------------------------------------------------------------------- sign in ---
 
+function wireDevLogin() {
+  const devForm = $('form-dev');
+  if (!devForm || devForm.dataset.wired === '1') return;
+  devForm.dataset.wired = '1';
+  devForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void signInWithDevAccount($('dev-name').value);
+  });
+}
+
 function setSigninBusy(busy, message) {
   const google = $('btn-google');
   // The local development login is only in the DOM when the build asks for it,
@@ -1262,15 +1272,9 @@ function wireEvents() {
   if (continueButton) {
     continueButton.addEventListener('click', () => void signInWithGoogle({ fresh: false }));
   }
-  // The local development login only exists in the DOM when the build asks for
-  // it (see boot). Live builds have no such form at all.
-  const devForm = $('form-dev');
-  if (devForm) {
-    devForm.addEventListener('submit', (event) => {
-      event.preventDefault();
-      void signInWithDevAccount($('dev-name').value);
-    });
-  }
+  // The local development login is loaded after this pass on a local build, so
+  // its handler lives in its own function and runs from both places.
+  wireDevLogin();
 
   $('btn-refresh').addEventListener('click', () => {
     announce('Refreshing the list of people');
@@ -1807,15 +1811,26 @@ async function boot() {
   sounds.setEnabled(store.getPrefs().sounds !== false);
   sounds.preload();
 
-  // Local development login: cloned into the page only when config.js asks for
-  // it. On the live site the element never exists, so there is nothing to
-  // unhide and nothing in the DOM for a stranger to find.
-  const devTemplate = $('dev-login-template');
-  if (devTemplate && cfg.enableDevLogin === true) {
-    const fragment = devTemplate.content.cloneNode(true);
-    devTemplate.parentElement.insertBefore(fragment, devTemplate);
-    const devPanel = $('dev-login');
-    if (devPanel) devPanel.hidden = false;
+  // Local development login: its markup is not in this page at all. A local
+  // test build asks for dev-login.html, which the live site does not ship, so
+  // the live DOM has nothing for a stranger to unhide. The server refuses the
+  // route as well unless it runs in legacy or dual auth mode.
+  if (cfg.enableDevLogin === true) {
+    try {
+      const response = await fetch('dev-login.html', { cache: 'no-store' });
+      if (response.ok) {
+        const holder = document.createElement('div');
+        holder.innerHTML = await response.text();
+        const panel = holder.querySelector('#dev-login');
+        const signin = $('view-signin');
+        if (panel && signin) {
+          signin.append(panel);
+          wireDevLogin();
+        }
+      }
+    } catch {
+      /* a local-only convenience; the Google buttons do not depend on it */
+    }
   }
 
   // Wired after the local login exists, so its submit handler is attached in
