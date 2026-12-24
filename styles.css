@@ -588,3 +588,17 @@ button[aria-pressed='true'] {
 .panel-head .panel-title {
   margin: 0;
 }
+
+/* A plain list of menu buttons: one column, no guessing. */
+.menu-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 0.5rem;
+  display: grid;
+  gap: 0.5rem;
+}
+.menu-list button {
+  width: 100%;
+  text-align: left;
+  min-height: 48px;
+}

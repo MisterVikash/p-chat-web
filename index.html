@@ -105,11 +105,24 @@
           </form>
         </section>
 
-        <section id="admin-queue" hidden aria-labelledby="admin-queue-title">
+        <p id="home-more-wrap" hidden>
+          <button id="btn-home-more" type="button" aria-expanded="false" aria-controls="home-more-panel">
+            More options
+          </button>
+        </p>
+
+        <section id="home-more-panel" class="panel" hidden aria-labelledby="home-more-title">
+          <div class="panel-head">
+            <h2 id="home-more-title" class="panel-title">More options</h2>
+            <button id="btn-home-more-close" type="button">Close more options</button>
+          </div>
+
+          <section id="admin-queue" hidden aria-labelledby="admin-queue-title">
           <h2 id="admin-queue-title" class="section-title">Reports to review</h2>
           <p id="admin-queue-status" class="status" role="status" aria-live="polite"></p>
           <p id="admin-queue-empty" class="note" hidden>No reports are waiting.</p>
-          <ul id="admin-report-list" class="list notices" aria-label="Reports waiting for review"></ul>
+            <ul id="admin-report-list" class="list notices" aria-label="Reports waiting for review"></ul>
+          </section>
         </section>
 
         <h2 class="section-title">Your reports</h2>
@@ -204,15 +217,43 @@
             <h1 id="chat-title" tabindex="-1">Chat</h1>
             <p id="chat-presence" class="status"></p>
           </div>
-          <details id="chat-more" class="more-menu">
-            <summary>More actions</summary>
-            <div class="row">
-              <button id="btn-report-chat" type="button">Report this chat</button>
-              <button id="btn-report-message" type="button">Report the last message</button>
-            </div>
-            <p id="report-status" class="status" role="status" aria-live="polite"></p>
-          </details>
+          <button id="btn-chat-menu" type="button" aria-expanded="false" aria-controls="chat-menu">
+            More options
+          </button>
         </div>
+
+        <section id="chat-menu" class="panel" hidden aria-labelledby="chat-menu-title">
+          <h2 id="chat-menu-title" class="panel-title">More options</h2>
+          <ul class="menu-list">
+            <li><button id="btn-report-chat" type="button">Report this chat</button></li>
+            <li><button id="btn-report-message" type="button">Report the last message</button></li>
+            <li><button id="btn-block-peer" type="button">Block this person</button></li>
+            <li><button id="btn-clear-chat" type="button">Clear this chat</button></li>
+            <li><button id="btn-search-chat" type="button">Search in this chat</button></li>
+            <li><button id="btn-chat-menu-close" type="button">Close more options</button></li>
+          </ul>
+          <p id="report-status" class="status" role="status" aria-live="polite"></p>
+        </section>
+
+        <section id="confirm-panel" class="panel" hidden aria-labelledby="confirm-title">
+          <h2 id="confirm-title" class="panel-title">Please confirm</h2>
+          <p id="confirm-text"></p>
+          <div class="row">
+            <button id="btn-confirm-yes" type="button" class="primary">Yes</button>
+            <button id="btn-confirm-no" type="button">No, go back</button>
+          </div>
+        </section>
+
+        <section id="search-panel" class="panel" hidden aria-labelledby="search-title">
+          <h2 id="search-title" class="panel-title">Search in this chat</h2>
+          <div class="field">
+            <label for="chat-search">Words to look for</label>
+            <input id="chat-search" type="search" autocomplete="off" />
+          </div>
+          <p id="search-status" class="status" role="status" aria-live="polite"></p>
+          <ul id="search-results" class="list notices" aria-label="Messages that match"></ul>
+          <button id="btn-search-close" type="button">Close search</button>
+        </section>
 
         <ol
           id="log"
@@ -384,6 +425,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-13"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-16"></script>
   </body>
 </html>
