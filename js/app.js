@@ -253,14 +253,14 @@ function shouldUseRedirect() {
 function friendlyAuthError(err) {
   const code = (err && err.code) || '';
   const map = {
-    'auth/unauthorized-domain': 'Ye site Google login ke liye authorized nahi hai. Firebase console mein Authentication > Settings > Authorized domains mein ye domain add karna hoga.',
-    'auth/popup-closed-by-user': 'Google ka window band ho gaya, sign in nahi hua. Dobara try karo.',
-    'auth/cancelled-popup-request': 'Sign in beech mein ruk gaya. Dobara try karo.',
-    'auth/popup-blocked': 'Browser ne Google ka window rok diya.',
-    'auth/network-request-failed': 'Internet connection nahi mil raha. Network check karke dobara try karo.',
-    'auth/operation-not-allowed': 'Is project mein Google sign-in chalu nahi hai (Firebase console > Authentication > Sign-in method).',
-    'auth/account-exists-with-different-credential': 'Is email se pehle kisi doosre tarike se account bana hai.',
-    'auth/too-many-requests': 'Bahut baar try ho gaya. Thodi der baad try karo.',
+    'auth/unauthorized-domain': 'This site is not authorised for Google sign-in. Add this domain under Authentication > Settings > Authorized domains in the Firebase console.',
+    'auth/popup-closed-by-user': 'The Google window closed before sign-in finished. Try again.',
+    'auth/cancelled-popup-request': 'Sign-in stopped halfway. Try again.',
+    'auth/popup-blocked': 'The browser blocked the Google window.',
+    'auth/network-request-failed': 'No internet connection. Check the network and try again.',
+    'auth/operation-not-allowed': 'Google sign-in is not switched on for this project (Firebase console > Authentication > Sign-in method).',
+    'auth/account-exists-with-different-credential': 'This email already has an account made another way.',
+    'auth/too-many-requests': 'Too many attempts. Try again in a little while.',
   };
   if (map[code]) return map[code];
   const detail = err && err.message ? err.message : 'unknown error';
@@ -436,7 +436,7 @@ async function signInWithGoogle({ fresh = false } = {}) {
         const { GoogleAuthProvider, signInWithRedirect } = await import(authModuleUrl());
         const provider = new GoogleAuthProvider();
         provider.setCustomParameters({ prompt: 'select_account' });
-        announce('Popup band ho gaya. Google par le ja rahe hain, wapas aane par chat khul jayegi.');
+        announce('The popup closed. Taking you to Google; the chat opens when you come back.');
         rememberRedirectPending();
         await signInWithRedirect(auth, provider);
         return;
@@ -511,14 +511,14 @@ async function finishRedirectSignIn() {
       };
       console.warn('Redirect sign-in returned no result', detail);
       showAlert(
-        'Google se wapas aaye, par sign-in poora nahi hua. Dobara try karo. Agar baar baar ho, to browser ki settings mein third-party cookies / site data allowed karo.',
+        'You came back from Google, but sign-in did not finish. Try again. If it keeps happening, allow third-party cookies and site data in the browser settings.',
       );
-      announce('Sign in poora nahi hua. Dobara try karo.');
+      announce('Sign-in did not finish. Try again.');
       return false;
     }
     const user = result.user;
     const idToken = await user.getIdToken();
-    announce('Wapas aa gaye. Sign in ho raha hai.');
+    announce('You are back. Signing you in.');
     await completeFirebaseLogin(user.uid, idToken, user.displayName || '');
     return true;
   } catch (err) {
@@ -1237,6 +1237,14 @@ async function loadPeople() {
     const result = await api.adminAccounts();
     state.people = result.accounts || [];
     renderPeople();
+    renderBannedPeople();
+    try {
+      const reports = await api.allReports();
+      state.reports = (reports && reports.reports) || [];
+    } catch {
+      state.reports = [];
+    }
+    renderReportedPeople();
     const count = state.people.length;
     if (status) {
       status.textContent = `${count} account${count === 1 ? '' : 's'}.`;
@@ -1318,6 +1326,80 @@ function renderPeople() {
     }
 
     item.append(actions);
+    list.append(item);
+  }
+}
+
+/** Who is banned right now. */
+function renderBannedPeople() {
+  const list = $('people-banned');
+  const empty = $('people-banned-empty');
+  if (!list) return;
+  list.textContent = '';
+  const banned = (state.people || []).filter((person) => person.banned);
+  if (empty) empty.hidden = banned.length > 0;
+  for (const person of banned) {
+    const item = document.createElement('li');
+    item.className = 'notice';
+    const name = document.createElement('p');
+    name.className = 'notice-title';
+    name.textContent = person.name || 'No name yet';
+    const meta = document.createElement('p');
+    meta.className = 'notice-meta';
+    meta.textContent = `Account ${String(person.accountId).slice(0, 8)}. Banned.`;
+    const actions = document.createElement('div');
+    actions.className = 'person-actions';
+    const unban = document.createElement('button');
+    unban.type = 'button';
+    unban.textContent = 'Remove the ban';
+    unban.setAttribute('aria-label', `Remove the ban on ${person.name || 'this account'}`);
+    unban.addEventListener('click', () => void setPersonBan(person, false));
+    actions.append(unban);
+    item.append(name, meta, actions);
+    list.append(item);
+  }
+}
+
+/** Who has been reported, how often, and where it happened. */
+function renderReportedPeople() {
+  const list = $('people-reported');
+  const empty = $('people-reported-empty');
+  if (!list) return;
+  list.textContent = '';
+  const byTarget = new Map();
+  for (const report of state.reports || []) {
+    const key = report.targetAccountId;
+    if (!key) continue;
+    const entry = byTarget.get(key) || {
+      name: report.targetName || 'a deleted account',
+      count: 0,
+      places: new Set(),
+      last: 0,
+    };
+    entry.count += 1;
+    const where = report.context
+      ? report.context
+      : report.scope === 'message'
+        ? 'a message in a chat'
+        : 'a chat';
+    entry.places.add(where);
+    entry.last = Math.max(entry.last, Number(report.createdAt) || 0);
+    byTarget.set(key, entry);
+  }
+  const rows = [...byTarget.entries()].sort((a, b) => b[1].last - a[1].last);
+  if (empty) empty.hidden = rows.length > 0;
+  for (const [accountId, entry] of rows) {
+    const item = document.createElement('li');
+    item.className = 'notice';
+    const title = document.createElement('p');
+    title.className = 'notice-title';
+    title.textContent = entry.name;
+    const meta = document.createElement('p');
+    meta.className = 'notice-meta';
+    const places = [...entry.places].join(', ');
+    meta.textContent = `${entry.count} report${entry.count === 1 ? '' : 's'} — in ${places}. Last on ${formatNoticeDate(entry.last)}.`;
+    item.setAttribute('aria-label', `${entry.name}: ${meta.textContent}`);
+    item.append(title, meta);
     list.append(item);
   }
 }
@@ -1723,6 +1805,48 @@ function wireTabs() {
 
 $('btn-people-refresh')?.addEventListener('click', () => void loadPeople());
 
+// Home: the notification list sits behind its own button, and More options is
+// its own panel (empty for now, admin controls and settings go there later).
+$('btn-home-notifications')?.addEventListener('click', () => {
+  const panel = $('home-notifications');
+  const button = $('btn-home-notifications');
+  if (!panel) return;
+  const open = panel.hidden;
+  panel.hidden = !open;
+  button.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) {
+    announce('Notifications open.');
+    $('announcement-list')?.focus();
+  } else {
+    announce('Notifications closed.');
+    button.focus();
+  }
+});
+
+$('btn-home-more')?.addEventListener('click', () => {
+  const panel = $('home-more-panel');
+  const button = $('btn-home-more');
+  if (!panel) return;
+  const open = panel.hidden;
+  panel.hidden = !open;
+  button.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) {
+    announce('More options open.');
+    $('home-more-title')?.focus();
+  } else {
+    announce('More options closed.');
+    button.focus();
+  }
+});
+
+$('btn-home-more-close')?.addEventListener('click', () => {
+  const panel = $('home-more-panel');
+  if (panel) panel.hidden = true;
+  $('btn-home-more')?.setAttribute('aria-expanded', 'false');
+  $('btn-home-more')?.focus();
+  announce('More options closed.');
+});
+
 function showAccountId() {
   const node = $('profile-account');
   if (!node) return;
@@ -1744,6 +1868,8 @@ state.groupMessages = new Map();
 state.groupRaw = new Map();
 // The admin's People screen.
 state.people = [];
+// Reports, for the admin's "Reported people" list.
+state.reports = [];
 // Which member answered the history sync for a group, so the line can say so.
 state.groupHistorySource = new Map();
 
@@ -2059,7 +2185,7 @@ async function reportCurrent(scope) {
   }
   try {
     await api.createReport({ targetAccountId: peerId, scope, messageId });
-    const text = 'Report bhej di gayi hai. Status Home tab mein dikhega.';
+    const text = 'Report sent. Its status shows on the Home tab.';
     if (status) status.textContent = text;
     announce(text);
     if ($('view-home') && !$('view-home').hidden) await loadHome();
@@ -2611,7 +2737,7 @@ async function takePhoto() {
     $('photo-panel').hidden = false;
     const warning = `Photo taken, ${media.formatBytes(blob.size)}, ${width} by ${height}. On a slow mobile connection it takes ${media.uploadTimeWarning(blob.size)} to send. Press Send photo to send it, or Take another photo to try again.`;
     $('photo-status').textContent = warning;
-    announce('Photo le li gayi, bhejne ke liye taiyar hai. ' + warning);
+    announce('Photo taken, ready to send. ' + warning);
     $('btn-photo-send').focus();
   } catch (err) {
     const message = `The photo could not be taken: ${(err && err.message) || 'unknown error'}. Try again.`;
@@ -3555,7 +3681,12 @@ function reportCurrentGroup() {
     yesLabel: 'Send the report',
     onYes: async () => {
       try {
-        await api.createReport({ targetAccountId: target, scope: 'chat' });
+        await api.createReport({
+          targetAccountId: target,
+          scope: 'chat',
+          groupId,
+          context: group.name || 'Group',
+        });
         closeConfirm({ focusBack: false });
         const text = 'Report sent. The admin will see it on the Home tab.';
         announce(text);
