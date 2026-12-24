@@ -60,7 +60,10 @@ export class Api {
 
   // --- Home tab ----------------------------------------------------------
 
-  me() {
+  // Named whoAmI, not me(): the class already has a me() that returns the
+  // account and its profile, and a second method of the same name would
+  // silently replace it.
+  whoAmI() {
     return this.request('/api/v1/me');
   }
 

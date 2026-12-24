@@ -1310,7 +1310,7 @@ async function loadHome() {
     const [feed, mine, me] = await Promise.all([
       api.listAnnouncements(),
       api.myReports(),
-      api.me(),
+      api.whoAmI(),
     ]);
     isAdminAccount = Boolean(me && me.isAdmin);
     const compose = $('announce-compose');
