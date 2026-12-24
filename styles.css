@@ -705,8 +705,29 @@ button[aria-pressed='true'] {
   border: 0;
 }
 
+/* A hidden panel must stay hidden even where a display rule is set. */
+[hidden] { display: none !important; }
+
 /* The attach menu floats above the composer instead of pushing it around. */
 #form-send { position: relative; }
+#form-group-send { display: block; position: relative; }
+#group-attach-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  min-width: 240px;
+  max-width: min(90vw, 360px);
+  margin: 0;
+  padding: 8px;
+  list-style: none;
+  background: var(--surface-2, #1b1b1f);
+  border: 1px solid var(--border, #333);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  z-index: 30;
+}
+#group-attach-menu li { margin: 0 0 4px; }
+#group-attach-menu button { width: 100%; text-align: left; min-height: 44px; }
 #attach-menu {
   position: absolute;
   bottom: calc(100% + 8px);
