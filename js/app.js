@@ -2336,7 +2336,7 @@ function refreshComposerButton() {
   if (!button || !composer) return;
   const hasText = (composer.value || '').trim().length > 0;
   const recording = Boolean(recorder);
-  const label = recording ? 'Stop recording' : hasText ? 'Send' : 'Record voice message';
+  const label = recording ? 'Stop recording' : hasText ? 'Send' : 'Voice message';
   if (button.textContent.trim() !== label) button.textContent = label;
   button.setAttribute('aria-label', label);
   button.type = recording || !hasText ? 'button' : 'submit';
@@ -3680,9 +3680,12 @@ function refreshGroupComposerButton() {
   if (!button || !composer) return;
   const hasText = (composer.value || '').trim().length > 0;
   const recording = Boolean(recorder) && state.recordTarget === 'group';
-  const label = recording ? 'Stop recording' : hasText ? 'Send to the group' : 'Record voice message';
+  const label = recording ? 'Stop recording' : hasText ? 'Send' : 'Voice message';
   if (button.textContent.trim() !== label) button.textContent = label;
-  button.setAttribute('aria-label', label);
+  button.setAttribute(
+    'aria-label',
+    recording ? 'Stop recording' : hasText ? 'Send to the group' : 'Record a voice message for the group',
+  );
   button.type = recording || !hasText ? 'button' : 'submit';
 }
 
