@@ -24,6 +24,11 @@ window.PCHAT_CONFIG = {
     appId: '1:299082594454:web:f0a631020243b7772d2ab7',
   },
 
+  // The web OAuth client Google uses for the one-tap / "Continue as" button.
+  // Public, like the rest of this file: it identifies the app to Google.
+  googleClientId:
+    '299082594454-6q15b6ointtbk0l2u2h2gktska36g3.apps.googleusercontent.com',
+
   // Show the "local development login" panel on the sign-in screen.
   // Turn this off for a build that real users get.
   enableDevLogin: false,

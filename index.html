@@ -26,7 +26,9 @@
         </p>
 
         <div id="firebase-block" hidden>
-          <button id="btn-google" class="primary" type="button">Sign in with Google</button>
+          <button id="btn-continue" class="primary" type="button" hidden>Continue</button>
+          <p id="continue-hint" class="hint" hidden></p>
+          <button id="btn-google" type="button">Sign in with Google</button>
         </div>
 
         <p id="firebase-missing" class="note" hidden>
@@ -513,6 +515,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-20"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-21"></script>
   </body>
 </html>
