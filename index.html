@@ -616,6 +616,28 @@
 
       <!-- A confirmation has to be reachable from every screen, so it lives
            outside the individual views. -->
+      <section id="suspend-panel" class="panel" hidden aria-labelledby="suspend-title">
+        <div class="panel-head">
+          <h2 id="suspend-title" class="panel-title">Suspend this account</h2>
+          <button id="btn-suspend-close" type="button">Close this form</button>
+        </div>
+        <p id="suspend-who" class="note"></p>
+        <p class="note">
+          A suspended account stays, but the whole app is closed to it until the time you pick.
+        </p>
+        <div class="row">
+          <button id="btn-suspend-1h" type="button">1 hour</button>
+          <button id="btn-suspend-2h" type="button">2 hours</button>
+          <button id="btn-suspend-10h" type="button">10 hours</button>
+        </div>
+        <div class="field">
+          <label for="suspend-until">Or pick a date and time</label>
+          <input id="suspend-until" type="datetime-local" />
+        </div>
+        <button id="btn-suspend-custom" type="button">Suspend until that time</button>
+        <p id="suspend-status" class="status" role="status" aria-live="polite"></p>
+      </section>
+
       <section id="confirm-panel" class="panel" hidden aria-labelledby="confirm-title">
         <h2 id="confirm-title" class="panel-title">Please confirm</h2>
         <p id="confirm-text"></p>
@@ -631,6 +653,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-39"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-40"></script>
   </body>
 </html>
