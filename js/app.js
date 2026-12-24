@@ -1304,6 +1304,11 @@ function wireEvents() {
     showView('groups');
     renderGroupList();
   });
+  $('btn-group-attach').addEventListener('click', () => $('group-file').click());
+  $('group-file').addEventListener('change', (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (file) void sendGroupFile(file);
+  });
   $('form-group-send').addEventListener('submit', (event) => {
     event.preventDefault();
     void sendGroupMessage();
@@ -2912,6 +2917,89 @@ function reportCurrentGroup() {
   });
 }
 
+/** Saves a file from a group message, decrypting it on this device. */
+async function downloadGroupMedia(info, button) {
+  const group = knownGroups()[state.currentGroup];
+  if (!group) return;
+  button.disabled = true;
+  announce('Downloading the file.');
+  try {
+    const ciphertext = await media.downloadMedia({
+      serverUrl: cfg.serverUrl || '',
+      token: api.token,
+      mediaId: info.id,
+    });
+    const blob = await media.openBlob(ciphertext, info.key, info.iv, info.mime);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = info.name || 'file';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    announce(`Saved ${info.name || 'the file'}.`);
+  } catch (err) {
+    announce(`The file could not be downloaded: ${(err && err.message) || 'unknown error'}.`);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+/** Sends one file to the group: sealed here, then a pointer inside the group. */
+async function sendGroupFile(file) {
+  const groupId = state.currentGroup;
+  const known = knownGroups();
+  const group = known[groupId];
+  if (!group || !file) return;
+  const limit = media.MEDIA_LIMITS.file;
+  if (file.size > limit) {
+    const text = `That file is ${media.formatBytes(file.size)}. A group file can be at most ${media.formatBytes(limit)}.`;
+    announce(text);
+    setGroupsStatus(text);
+    return;
+  }
+  const warning = media.uploadTimeWarning(file.size);
+  if (warning) announce(warning);
+  if (!messenger || messenger.state !== 'online') {
+    announce('Not connected right now. A group file needs the connection.');
+    return;
+  }
+  $('btn-group-attach').disabled = true;
+  announce(`Sending ${file.name}, ${media.formatBytes(file.size)}.`);
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const sealed = await media.sealBlob(bytes);
+    const recipients = (group.members || []).filter((id) => id !== state.session.accountId);
+    const uploaded = await media.uploadMedia({
+      serverUrl: cfg.serverUrl || '',
+      token: api.token,
+      kind: 'file',
+      recipients,
+      ciphertext: sealed.ciphertext,
+    });
+    const descriptor = {
+      k: 'media',
+      id: uploaded.mediaId,
+      key: sealed.mediaKey,
+      iv: sealed.mediaIv,
+      name: file.name,
+      mime: file.type || 'application/octet-stream',
+      size: file.size,
+    };
+    const envelope = await groups.sealGroupText(group.keyring, JSON.stringify(descriptor));
+    await api.postGroupMessage(groupId, envelope);
+    await refreshGroupHistory();
+    announce(`${file.name} was sent to the group.`);
+  } catch (err) {
+    announce(`The file was not sent: ${(err && err.message) || 'unknown error'}.`);
+  } finally {
+    $('btn-group-attach').disabled = false;
+    const input = $('group-file');
+    if (input) input.value = '';
+  }
+}
+
 async function openGroupScreen(groupId) {
   const known = knownGroups();
   const group = known[groupId];
@@ -2964,7 +3052,18 @@ function renderGroupLog() {
     }
     const bubble = document.createElement('p');
     bubble.className = 'bubble';
-    bubble.textContent = message.text;
+    if (message.media) {
+      const size = media.formatBytes(message.media.size || 0);
+      const label = `${message.media.name || 'File'}, ${size}`;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = `Download ${label}`;
+      button.setAttribute('aria-label', `Download ${label} from this group`);
+      button.addEventListener('click', () => void downloadGroupMedia(message.media, button));
+      bubble.append(button);
+    } else {
+      bubble.textContent = message.text;
+    }
     item.append(bubble);
     log.append(item);
   }
@@ -2987,7 +3086,16 @@ async function refreshGroupHistory() {
           message.iv,
           message.ciphertext,
         );
-        decrypted.push({ ...message, text });
+        let mediaInfo = null;
+        if (text.startsWith('{')) {
+          try {
+            const parsed = JSON.parse(text);
+            if (parsed && parsed.k === 'media' && parsed.id) mediaInfo = parsed;
+          } catch {
+            /* an ordinary message that happens to start with a brace */
+          }
+        }
+        decrypted.push({ ...message, text: mediaInfo ? '' : text, media: mediaInfo });
       } catch {
         // A message sealed with a key we do not hold: skip it rather than
         // showing rubbish. This is what a member sees after a key rotation.
