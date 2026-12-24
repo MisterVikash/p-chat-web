@@ -688,10 +688,20 @@ button[aria-pressed='true'] {
 /* One row: attach, the box, camera, and the single Send / Voice button. */
 .composer-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   gap: 8px;
 }
-.composer-row .field { flex: 1 1 auto; }
+/* Attach, then the box, then camera, then the one send-or-voice button. The box
+   takes the room that is left, and on a narrow screen it gets its own line. */
+.composer-row .field { flex: 1 1 260px; }
+#btn-attach,
+#btn-group-attach { order: 1; }
+.composer-row .field { order: 2; }
+#btn-video,
+#btn-group-camera { order: 3; }
+#btn-send,
+#btn-group-send { order: 4; }
 .composer-row button { min-height: 48px; white-space: nowrap; }
 .visually-hidden {
   position: absolute !important;
