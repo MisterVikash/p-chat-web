@@ -1189,20 +1189,10 @@ function wireEvents() {
     $('btn-group-menu').focus();
     announce('More options closed.');
   });
-  $('btn-group-members').addEventListener('click', () => {
-    const list = $('group-member-list');
-    const group = knownGroups()[state.currentGroup];
-    if (!list || !group) return;
-    list.textContent = '';
-    for (const memberId of group.members || []) {
-      const item = document.createElement('li');
-      item.className = 'notice';
-      item.textContent = memberId === state.session.accountId ? 'You' : peerName(memberId);
-      list.append(item);
-    }
-    list.hidden = false;
-    announce(`${(group.members || []).length} members.`);
-  });
+  $('btn-group-members').addEventListener('click', () => showGroupMembers());
+  $('btn-group-add-people').addEventListener('click', () => openGroupAddPeople());
+  $('btn-group-add-close').addEventListener('click', () => closeGroupAddPeople());
+  $('btn-group-add-submit').addEventListener('click', () => void submitAddPeople());
   $('btn-group-leave').addEventListener('click', () => leaveCurrentGroup());
 
   $('btn-home-more').addEventListener('click', () => {
@@ -2220,7 +2210,19 @@ const GROUP_STORE_PREFIX = 'pchat.groups.';
 function loadLocalGroups() {
   if (!state.session) return {};
   try {
-    return JSON.parse(localStorage.getItem(GROUP_STORE_PREFIX + state.session.accountId) || '{}');
+    const stored = JSON.parse(
+      localStorage.getItem(GROUP_STORE_PREFIX + state.session.accountId) || '{}',
+    );
+    let upgraded = false;
+    for (const entry of Object.values(stored)) {
+      if (entry && !entry.keyring && entry.key) {
+        entry.keyring = groups.normalizeKeyring({ key: entry.key });
+        delete entry.key;
+        upgraded = true;
+      }
+    }
+    if (upgraded) saveLocalGroups(stored);
+    return stored;
   } catch {
     return {};
   }
@@ -2337,12 +2339,13 @@ async function submitGroupCreate(event) {
   try {
     const created = await api.createGroup({ name, members });
     const group = created.group;
-    const key = groups.createGroupKey();
+    const keyring = groups.createKeyring();
     const known = knownGroups();
     known[group.id] = {
       name: group.name,
       members: group.members,
-      key,
+      createdBy: group.createdBy,
+      keyring,
       updatedAt: Date.now(),
     };
     saveLocalGroups(known);
@@ -2354,7 +2357,12 @@ async function submitGroupCreate(event) {
       try {
         await messenger.sendText(
           memberId,
-          groups.keyControl({ groupId: group.id, name: group.name, members: group.members, key }),
+          groups.keyControl({
+            groupId: group.id,
+            name: group.name,
+            members: group.members,
+            keyring,
+          }),
         );
       } catch (err) {
         announce(`The group was made, but ${peerName(memberId)} could not be sent the key yet.`);
@@ -2380,13 +2388,15 @@ async function submitGroupCreate(event) {
 function handleGroupControl(peerId, text) {
   if (!groups.isGroupControl(text)) return false;
   const payload = groups.decodeControl(text);
-  if (!payload || payload.kind !== 'group-key' || !payload.groupId || !payload.key) return true;
+  const incoming = payload ? groups.normalizeKeyring(payload) : null;
+  if (!payload || payload.kind !== 'group-key' || !payload.groupId || !incoming) return true;
   const known = knownGroups();
   const existing = known[payload.groupId];
   known[payload.groupId] = {
     name: payload.name || (existing && existing.name) || 'Group',
     members: payload.members || (existing && existing.members) || [peerId],
-    key: payload.key,
+    createdBy: (existing && existing.createdBy) || null,
+    keyring: groups.mergeKeyrings(existing && existing.keyring, incoming),
     updatedAt: Date.now(),
   };
   saveLocalGroups(known);
@@ -2396,6 +2406,229 @@ function handleGroupControl(peerId, text) {
     void refreshGroupHistory();
   }
   return true;
+}
+
+/**
+ * A new epoch for a group: everyone still in it gets the new keyring, the people
+ * we are closing out do not. Old messages stay readable, because the keyring
+ * keeps every earlier epoch.
+ */
+async function rotateGroupKey(groupId, { exclude = [] } = {}) {
+  const known = knownGroups();
+  const group = known[groupId];
+  if (!group) return null;
+  group.keyring = groups.rotateKeyring(group.keyring);
+  group.updatedAt = Date.now();
+  saveLocalGroups(known);
+  const skip = new Set([state.session.accountId, ...exclude]);
+  for (const memberId of group.members || []) {
+    if (skip.has(memberId)) continue;
+    try {
+      await messenger.sendText(
+        memberId,
+        groups.keyControl({
+          groupId,
+          name: group.name,
+          members: group.members,
+          keyring: group.keyring,
+        }),
+      );
+    } catch {
+      // The next envelope to that person carries the current keyring anyway.
+    }
+  }
+  return group.keyring;
+}
+
+/** The member list, with a Remove button for whoever may remove people. */
+function showGroupMembers() {
+  const list = $('group-member-list');
+  const known = knownGroups();
+  const group = known[state.currentGroup];
+  if (!list || !group) return;
+  list.textContent = '';
+  const me = state.session && state.session.accountId;
+  const canRemove = group.createdBy === me;
+  for (const memberId of group.members || []) {
+    const item = document.createElement('li');
+    item.className = 'notice';
+    const name = memberId === me ? 'You' : peerName(memberId);
+    const label = document.createElement('p');
+    label.className = 'notice-body';
+    label.textContent = name;
+    item.append(label);
+    if (canRemove && memberId !== me && memberId !== group.createdBy) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = `Remove ${name}`;
+      button.setAttribute('aria-label', `Remove ${name} from this group`);
+      button.addEventListener('click', () => removeGroupMember(memberId));
+      item.append(button);
+    }
+    list.append(item);
+  }
+  list.hidden = false;
+  const count = (group.members || []).length;
+  announce(
+    `${count} ${count === 1 ? 'member' : 'members'}.${
+      canRemove ? ' Each person can be removed.' : ''
+    }`,
+  );
+}
+
+function removeGroupMember(memberId) {
+  const groupId = state.currentGroup;
+  const known = knownGroups();
+  const group = known[groupId];
+  if (!group) return;
+  const name = peerName(memberId);
+  askConfirm({
+    title: `Remove ${name}?`,
+    text: `${name} will stop getting this group's messages, and a new key is made so nothing said afterwards can be read by them. What they already had stays on their device.`,
+    yesLabel: `Remove ${name}`,
+    onYes: async () => {
+      try {
+        const result = await api.updateGroup(groupId, { removeMember: memberId });
+        const members = (result && result.group && result.group.members) || group.members;
+        group.members = members;
+        group.updatedAt = Date.now();
+        saveLocalGroups(known);
+        closeConfirm({ focusBack: false });
+        await rotateGroupKey(groupId, { exclude: [memberId] });
+        showGroupMembers();
+        renderGroupList();
+        announce(`${name} was removed, and the group key was changed.`);
+      } catch (err) {
+        closeConfirm({ focusBack: false });
+        announce(`That person could not be removed: ${(err && err.message) || 'unknown error'}.`);
+      }
+    },
+  });
+}
+
+function openGroupAddPeople() {
+  const panel = $('group-add-panel');
+  const known = knownGroups();
+  const group = known[state.currentGroup];
+  if (!panel || !group) return;
+  panel.hidden = false;
+  $('btn-group-add-people').setAttribute('aria-expanded', 'true');
+  $('group-add-status').textContent = '';
+  renderAddPicker();
+  announce('Add people. Pick everyone who should join, then press Add these people.');
+  const first = document.querySelector('#group-add-picker button');
+  (first || $('btn-group-add-close')).focus();
+  void refreshDirectory().then(() => renderAddPicker());
+}
+
+function closeGroupAddPeople({ focusButton = true } = {}) {
+  const panel = $('group-add-panel');
+  if (!panel || panel.hidden) return;
+  panel.hidden = true;
+  $('btn-group-add-people').setAttribute('aria-expanded', 'false');
+  if (focusButton) {
+    $('btn-group-add-people').focus();
+    announce('Add people closed.');
+  }
+}
+
+function renderAddPicker() {
+  const list = $('group-add-picker');
+  const known = knownGroups();
+  const group = known[state.currentGroup];
+  if (!list || !group) return;
+  const me = state.session && state.session.accountId;
+  const members = new Set(group.members || []);
+  const chosen = new Set(
+    Array.from(list.querySelectorAll('button[aria-pressed="true"]')).map(
+      (button) => button.dataset.accountId,
+    ),
+  );
+  list.textContent = '';
+  const candidates = Array.from(state.peers.values()).filter(
+    (entry) => entry && entry.accountId !== me && !members.has(entry.accountId),
+  );
+  if (candidates.length === 0) {
+    const item = document.createElement('li');
+    item.className = 'notice';
+    item.textContent = 'Everyone this device knows is already in the group.';
+    list.append(item);
+    return;
+  }
+  for (const entry of candidates) {
+    const item = document.createElement('li');
+    item.className = 'notice';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = entry.displayName || 'Someone';
+    button.dataset.accountId = entry.accountId;
+    button.setAttribute('aria-pressed', chosen.has(entry.accountId) ? 'true' : 'false');
+    button.addEventListener('click', () => {
+      const pressed = button.getAttribute('aria-pressed') === 'true';
+      button.setAttribute('aria-pressed', pressed ? 'false' : 'true');
+      announce(`${button.textContent} ${pressed ? 'not added' : 'will be added'}.`);
+    });
+    item.append(button);
+    list.append(item);
+  }
+}
+
+async function submitAddPeople() {
+  const groupId = state.currentGroup;
+  const known = knownGroups();
+  const group = known[groupId];
+  const status = $('group-add-status');
+  if (!group) return;
+  const picked = Array.from(
+    document.querySelectorAll('#group-add-picker button[aria-pressed="true"]'),
+  )
+    .map((button) => button.dataset.accountId)
+    .filter(Boolean);
+  if (picked.length === 0) {
+    if (status) status.textContent = 'Pick at least one person first.';
+    announce('Pick at least one person first.');
+    return;
+  }
+  $('btn-group-add-submit').disabled = true;
+  if (status) status.textContent = 'Adding.';
+  try {
+    const result = await api.updateGroup(groupId, { addMembers: picked });
+    const members = (result && result.group && result.group.members) || [
+      ...(group.members || []),
+      ...picked,
+    ];
+    group.members = members;
+    group.updatedAt = Date.now();
+    saveLocalGroups(known);
+    // The whole keyring goes over, which is what lets them read the history.
+    for (const memberId of picked) {
+      try {
+        await messenger.sendText(
+          memberId,
+          groups.keyControl({
+            groupId,
+            name: group.name,
+            members,
+            keyring: group.keyring,
+          }),
+        );
+      } catch {
+        if (status) status.textContent = `${peerName(memberId)} could not be sent the key yet.`;
+        announce(`${peerName(memberId)} could not be sent the key yet. Try adding them again.`);
+      }
+    }
+    closeGroupAddPeople({ focusButton: false });
+    renderGroupList();
+    showGroupMembers();
+    const names = picked.map((id) => peerName(id)).join(', ');
+    announce(`${names} ${picked.length === 1 ? 'was' : 'were'} added and can read the history.`);
+  } catch (err) {
+    const text = `They could not be added: ${(err && err.message) || 'unknown error'}.`;
+    if (status) status.textContent = text;
+    announce(text);
+  } finally {
+    $('btn-group-add-submit').disabled = false;
+  }
 }
 
 async function openGroupScreen(groupId) {
@@ -2411,6 +2644,7 @@ async function openGroupScreen(groupId) {
   $('group-presence').textContent = `${count} ${count === 1 ? 'member' : 'members'}`;
   $('group-menu').hidden = true;
   $('group-member-list').hidden = true;
+  $('group-add-panel').hidden = true;
   showView('group');
   renderGroupLog();
   announce(`Group ${group.name} open. ${count} members.`);
@@ -2457,7 +2691,11 @@ async function refreshGroupHistory() {
     const decrypted = [];
     for (const message of stored) {
       try {
-        const text = await groups.openGroupText(group.key, message.iv, message.ciphertext);
+        const text = await groups.openGroupText(
+          group.keyring,
+          message.iv,
+          message.ciphertext,
+        );
         decrypted.push({ ...message, text });
       } catch {
         // A message sealed with a key we do not hold: skip it rather than
@@ -2494,13 +2732,20 @@ async function sendGroupMessage() {
   }
   $('btn-group-send').disabled = true;
   try {
-    const sealed = await groups.sealGroupText(group.key, text);
+    const sealed = await groups.sealGroupText(group.keyring, text);
     await api.postGroupMessage(groupId, sealed);
     composer.value = '';
     await refreshGroupHistory();
     announce('Sent to the group.');
   } catch (err) {
-    announce(`The group message was not sent: ${(err && err.message) || 'unknown error'}.`);
+    // The server answers a removed member the same way it answers anyone asking
+    // about a group that is not theirs. Say plainly what that means here.
+    const text =
+      err instanceof ApiError && err.status === 404
+        ? 'You are not in this group any more, so the message was not sent. What you already read stays on this device.'
+        : `The group message was not sent: ${(err && err.message) || 'unknown error'}.`;
+    announce(text);
+    setGroupsStatus(text);
   } finally {
     $('btn-group-send').disabled = false;
   }
@@ -2517,6 +2762,9 @@ function leaveCurrentGroup() {
     yesLabel: 'Leave the group',
     onYes: async () => {
       try {
+        // Rotate first, so the people staying are closed off from anything said
+        // after this point, then go.
+        await rotateGroupKey(groupId, { exclude: [state.session.accountId] });
         await api.updateGroup(groupId, { leave: true });
         delete known[groupId];
         saveLocalGroups(known);
