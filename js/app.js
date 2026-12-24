@@ -3958,7 +3958,7 @@ function leaveCurrentGroup() {
   if (!groupId || !group) return;
   askConfirm({
     title: `Leave ${group.name}?`,
-    text: 'You will stop receiving its messages. What you have already read stays on this device. You can only come back if someone adds you again.',
+    text: 'You will stop receiving its messages. What you have already read stays on this device. If you clear the app data, that history is gone for good. You can only come back if someone adds you again.',
     yesLabel: 'Leave the group',
     onYes: async () => {
       try {
