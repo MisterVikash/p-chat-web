@@ -49,8 +49,8 @@ export function decodeControl(text) {
 }
 
 /** The message a member sends to another member to hand over the keyring. */
-export function keyControl({ groupId, name, members, keyring }) {
-  return encodeControl({ kind: 'group-key', groupId, name, members, keyring });
+export function keyControl({ groupId, name, members, createdBy, keyring }) {
+  return encodeControl({ kind: 'group-key', groupId, name, members, createdBy, keyring });
 }
 
 /** A fresh 256-bit key, base64. */

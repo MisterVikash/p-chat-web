@@ -1317,6 +1317,13 @@ function wireEvents() {
   $('btn-group-menu').addEventListener('click', () => {
     const menu = $('group-menu');
     const open = Boolean(menu && menu.hidden);
+    const openGroup = knownGroups()[state.currentGroup];
+    const report = $('btn-group-report');
+    if (report && openGroup) {
+      const canReport = openGroup.createdBy && openGroup.createdBy !== state.session.accountId;
+      report.hidden = !canReport;
+      report.parentElement.hidden = !canReport;
+    }
     if (menu) menu.hidden = !open;
     $('btn-group-menu').setAttribute('aria-expanded', open ? 'true' : 'false');
     if (open) {
@@ -1332,6 +1339,10 @@ function wireEvents() {
   });
   $('btn-group-members').addEventListener('click', () => showGroupMembers());
   $('btn-group-add-people').addEventListener('click', () => openGroupAddPeople());
+  $('btn-group-rename').addEventListener('click', () => openGroupRename());
+  $('btn-group-rename-save').addEventListener('click', () => void saveGroupRename());
+  $('btn-group-rename-close').addEventListener('click', () => closeGroupRename());
+  $('btn-group-report').addEventListener('click', () => reportCurrentGroup());
   $('btn-group-add-close').addEventListener('click', () => closeGroupAddPeople());
   $('btn-group-add-submit').addEventListener('click', () => void submitAddPeople());
   $('btn-group-leave').addEventListener('click', () => leaveCurrentGroup());
@@ -2517,6 +2528,7 @@ async function submitGroupCreate(event) {
             groupId: group.id,
             name: group.name,
             members: group.members,
+            createdBy: group.createdBy,
             keyring,
           }),
         );
@@ -2551,7 +2563,7 @@ function handleGroupControl(peerId, text) {
   known[payload.groupId] = {
     name: payload.name || (existing && existing.name) || 'Group',
     members: payload.members || (existing && existing.members) || [peerId],
-    createdBy: (existing && existing.createdBy) || null,
+    createdBy: payload.createdBy || (existing && existing.createdBy) || null,
     keyring: groups.mergeKeyrings(existing && existing.keyring, incoming),
     updatedAt: Date.now(),
   };
@@ -2586,6 +2598,7 @@ async function rotateGroupKey(groupId, { exclude = [] } = {}) {
           groupId,
           name: group.name,
           members: group.members,
+          createdBy: group.createdBy,
           keyring: group.keyring,
         }),
       );
@@ -2787,6 +2800,118 @@ async function submitAddPeople() {
   }
 }
 
+function openGroupRename() {
+  const panel = $('group-rename-panel');
+  const known = knownGroups();
+  const group = known[state.currentGroup];
+  if (!panel || !group) return;
+  panel.hidden = false;
+  $('group-rename-name').value = group.name || '';
+  $('group-rename-status').textContent = '';
+  $('btn-group-rename').setAttribute('aria-expanded', 'true');
+  announce('Rename this group. Type the new name, then press Save the name.');
+  $('group-rename-name').focus();
+  $('group-rename-name').select();
+}
+
+function closeGroupRename({ focusButton = true } = {}) {
+  const panel = $('group-rename-panel');
+  if (!panel || panel.hidden) return;
+  panel.hidden = true;
+  $('btn-group-rename').setAttribute('aria-expanded', 'false');
+  if (focusButton) {
+    $('btn-group-rename').focus();
+    announce('Rename closed.');
+  }
+}
+
+async function saveGroupRename() {
+  const groupId = state.currentGroup;
+  const known = knownGroups();
+  const group = known[groupId];
+  const name = ($('group-rename-name').value || '').trim();
+  const status = $('group-rename-status');
+  if (!group) return;
+  if (name.length < 2) {
+    if (status) status.textContent = 'A group needs a name of at least two letters.';
+    announce('A group needs a name of at least two letters.');
+    $('group-rename-name').focus();
+    return;
+  }
+  $('btn-group-rename-save').disabled = true;
+  if (status) status.textContent = 'Saving the name.';
+  try {
+    const result = await api.updateGroup(groupId, { name });
+    const saved = (result && result.group && result.group.name) || name;
+    group.name = saved;
+    group.updatedAt = Date.now();
+    saveLocalGroups(known);
+    // The others learn the new name the same way they got the key: a sealed
+    // control message, so the name never depends on the server's copy alone.
+    for (const memberId of group.members || []) {
+      if (memberId === state.session.accountId) continue;
+      try {
+        await messenger.sendText(
+          memberId,
+          groups.keyControl({
+            groupId,
+            name: saved,
+            members: group.members,
+            createdBy: group.createdBy,
+            keyring: group.keyring,
+          }),
+        );
+      } catch {
+        /* the next envelope to that person carries the current name */
+      }
+    }
+    $('group-title').textContent = saved;
+    renderGroupList();
+    closeGroupRename({ focusButton: false });
+    announce(`The group is now called ${saved}.`);
+    $('group-title')?.focus();
+  } catch (err) {
+    const text = `The name was not changed: ${(err && err.message) || 'unknown error'}.`;
+    if (status) status.textContent = text;
+    announce(text);
+  } finally {
+    $('btn-group-rename-save').disabled = false;
+  }
+}
+
+function reportCurrentGroup() {
+  const groupId = state.currentGroup;
+  const known = knownGroups();
+  const group = known[groupId];
+  if (!group) return;
+  const target = group.createdBy;
+  if (!target || target === state.session.accountId) {
+    // A report needs someone to report; the person who made the group cannot
+    // report themselves, so the button is not shown for them at all.
+    announce('You made this group, so there is nobody to report here.');
+    return;
+  }
+  askConfirm({
+    title: `Report ${group.name}?`,
+    text: 'This sends a report to the app admin. Nobody in the group is told about it.',
+    yesLabel: 'Send the report',
+    onYes: async () => {
+      try {
+        await api.createReport({ targetAccountId: target, scope: 'chat' });
+        closeConfirm({ focusBack: false });
+        const text = 'Report sent. The admin will see it on the Home tab.';
+        announce(text);
+        setGroupsStatus(text);
+        const menuStatus = $('group-menu-status');
+        if (menuStatus) menuStatus.textContent = text;
+      } catch (err) {
+        closeConfirm({ focusBack: false });
+        announce(`The report was not sent: ${(err && err.message) || 'unknown error'}.`);
+      }
+    },
+  });
+}
+
 async function openGroupScreen(groupId) {
   const known = knownGroups();
   const group = known[groupId];
@@ -2801,6 +2926,7 @@ async function openGroupScreen(groupId) {
   $('group-menu').hidden = true;
   $('group-member-list').hidden = true;
   $('group-add-panel').hidden = true;
+  $('group-rename-panel').hidden = true;
   showView('group');
   renderGroupLog();
   announce(`Group ${group.name} open. ${count} members.`);
@@ -2827,6 +2953,15 @@ function renderGroupLog() {
     item.className = `msg ${message.senderAccountId === me ? 'out' : 'in'}`;
     const who = message.senderAccountId === me ? 'You' : peerName(message.senderAccountId);
     item.setAttribute('aria-label', `${who}, ${formatTime(message.createdAt)}: ${message.text}`);
+    if (message.senderAccountId !== me) {
+      // A group is many voices: say whose line this is, on screen and to a
+      // screen reader, before the message itself.
+      const name = document.createElement('span');
+      name.className = 'msg-name';
+      name.setAttribute('aria-hidden', 'true');
+      name.textContent = who;
+      item.append(name);
+    }
     const bubble = document.createElement('p');
     bubble.className = 'bubble';
     bubble.textContent = message.text;
