@@ -10,6 +10,7 @@ const api = new Api(cfg.serverUrl || '');
 const sounds = new Sounds('sounds/');
 
 const FIREBASE_VERSION = '11.0.2';
+const REDIRECT_PENDING_KEY = 'pchat.redirect.pending';
 
 const state = {
   device: null, // { accountId, deviceId, identity, signedPreKey, oneTimePreKeys }
@@ -245,6 +246,7 @@ async function signInWithGoogle() {
       // idea whether their tap worked.
       announce('Google par le ja rahe hain. Wapas aane par chat khul jayegi.');
       setSigninBusy(true, 'Google par le ja rahe hain');
+      rememberRedirectPending();
       await signInWithRedirect(auth, provider);
       return;
     }
@@ -264,6 +266,7 @@ async function signInWithGoogle() {
         const provider = new GoogleAuthProvider();
         provider.setCustomParameters({ prompt: 'select_account' });
         announce('Popup band ho gaya. Google par le ja rahe hain, wapas aane par chat khul jayegi.');
+        rememberRedirectPending();
         await signInWithRedirect(auth, provider);
         return;
       } catch (redirectError) {
@@ -284,8 +287,33 @@ async function signInWithGoogle() {
  * The other half of the redirect route: the page comes back from Google with a
  * result waiting. Runs once at boot, before the stored-session path.
  */
+/**
+ * The redirect leaves the page, so the app cannot know on return whether it
+ * came back from Google. A one-shot marker in sessionStorage answers that,
+ * and keeps the Firebase SDK (about 200 KB) off every normal page load, which
+ * matters on a metered connection.
+ */
+function rememberRedirectPending() {
+  try {
+    sessionStorage.setItem(REDIRECT_PENDING_KEY, '1');
+  } catch {
+    /* private mode: the redirect result still resolves, it is just slower */
+  }
+}
+
+function takeRedirectPending() {
+  try {
+    const pending = sessionStorage.getItem(REDIRECT_PENDING_KEY) === '1';
+    sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+    return pending;
+  } catch {
+    return true;
+  }
+}
+
 async function finishRedirectSignIn() {
   if (!firebaseConfigured()) return false;
+  if (!takeRedirectPending()) return false;
   try {
     const { auth } = await loadFirebase();
     const { getRedirectResult } = await import(authModuleUrl());
