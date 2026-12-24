@@ -676,3 +676,11 @@ button[aria-pressed='true'] {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* Who said it, on an incoming group message. */
+#group-log .msg-name {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin: 0 0 0.15rem 0.2rem;
+}

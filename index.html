@@ -189,11 +189,24 @@
           <ul class="menu-list">
             <li><button id="btn-group-members" type="button">Show the members</button></li>
             <li><button id="btn-group-add-people" type="button">Add people</button></li>
+            <li><button id="btn-group-rename" type="button">Rename this group</button></li>
+            <li><button id="btn-group-report" type="button">Report this group</button></li>
             <li><button id="btn-group-leave" type="button">Leave this group</button></li>
             <li><button id="btn-group-menu-close" type="button">Close more options</button></li>
           </ul>
           <ul id="group-member-list" class="list notices" aria-label="Members of this group" hidden></ul>
           <p id="group-menu-status" class="status" role="status" aria-live="polite"></p>
+        </section>
+
+        <section id="group-rename-panel" class="panel" hidden aria-labelledby="group-rename-title">
+          <h2 id="group-rename-title" class="panel-title">Rename this group</h2>
+          <div class="field">
+            <label for="group-rename-name">New name</label>
+            <input id="group-rename-name" type="text" maxlength="60" required />
+          </div>
+          <p id="group-rename-status" class="status" role="status" aria-live="polite"></p>
+          <button id="btn-group-rename-save" type="button" class="primary">Save the name</button>
+          <button id="btn-group-rename-close" type="button">Close this form</button>
         </section>
 
         <section id="group-add-panel" class="panel" hidden aria-labelledby="group-add-title">
@@ -495,6 +508,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-22"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-23"></script>
   </body>
 </html>
