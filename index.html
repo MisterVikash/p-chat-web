@@ -206,11 +206,23 @@
           <h2 id="group-menu-title" class="panel-title">More options</h2>
           <ul class="menu-list">
             <li><button id="btn-group-members" type="button">Show the members</button></li>
+            <li><button id="btn-group-add-people" type="button">Add people</button></li>
             <li><button id="btn-group-leave" type="button">Leave this group</button></li>
             <li><button id="btn-group-menu-close" type="button">Close more options</button></li>
           </ul>
           <ul id="group-member-list" class="list notices" aria-label="Members of this group" hidden></ul>
           <p id="group-menu-status" class="status" role="status" aria-live="polite"></p>
+        </section>
+
+        <section id="group-add-panel" class="panel" hidden aria-labelledby="group-add-title">
+          <h2 id="group-add-title" class="panel-title">Add people to this group</h2>
+          <p class="hint">
+            Everyone you pick will be able to read this group's history from the beginning.
+          </p>
+          <ul id="group-add-picker" class="list" aria-label="People you can add"></ul>
+          <p id="group-add-status" class="status" role="status" aria-live="polite"></p>
+          <button id="btn-group-add-submit" type="button" class="primary">Add these people</button>
+          <button id="btn-group-add-close" type="button">Close this form</button>
         </section>
 
         <ol id="group-log" class="log" role="log" aria-live="off" aria-label="Group messages" tabindex="0"></ol>
@@ -307,15 +319,6 @@
             <li><button id="btn-chat-menu-close" type="button">Close more options</button></li>
           </ul>
           <p id="report-status" class="status" role="status" aria-live="polite"></p>
-        </section>
-
-        <section id="confirm-panel" class="panel" hidden aria-labelledby="confirm-title">
-          <h2 id="confirm-title" class="panel-title">Please confirm</h2>
-          <p id="confirm-text"></p>
-          <div class="row">
-            <button id="btn-confirm-yes" type="button" class="primary">Yes</button>
-            <button id="btn-confirm-no" type="button">No, go back</button>
-          </div>
         </section>
 
         <section id="search-panel" class="panel" hidden aria-labelledby="search-title">
@@ -493,12 +496,23 @@
           you back to the chat list.
         </p>
       </section>
+      <!-- A confirmation has to be reachable from every screen, so it lives
+           outside the individual views. -->
+      <section id="confirm-panel" class="panel" hidden aria-labelledby="confirm-title">
+        <h2 id="confirm-title" class="panel-title">Please confirm</h2>
+        <p id="confirm-text"></p>
+        <div class="row">
+          <button id="btn-confirm-yes" type="button" class="primary">Yes</button>
+          <button id="btn-confirm-no" type="button">No, go back</button>
+        </div>
+      </section>
+
     </main>
 
     <script src="config.js"></script>
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-18"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-20"></script>
   </body>
 </html>
