@@ -86,6 +86,33 @@ export class Api {
     return this.request('/api/v1/reports/mine');
   }
 
+  listGroups() {
+    return this.request('/api/v1/groups');
+  }
+
+  createGroup({ name, members }) {
+    return this.request('/api/v1/groups', { method: 'POST', body: { name, members } });
+  }
+
+  getGroup(groupId) {
+    return this.request(`/api/v1/groups/${groupId}`);
+  }
+
+  updateGroup(groupId, patch) {
+    return this.request(`/api/v1/groups/${groupId}`, { method: 'PATCH', body: patch });
+  }
+
+  groupMessages(groupId, since = 0) {
+    return this.request(`/api/v1/groups/${groupId}/messages?since=${Number(since) || 0}`);
+  }
+
+  postGroupMessage(groupId, { iv, ciphertext }) {
+    return this.request(`/api/v1/groups/${groupId}/messages`, {
+      method: 'POST',
+      body: { iv, ciphertext },
+    });
+  }
+
   listBlocks() {
     return this.request('/api/v1/blocks');
   }

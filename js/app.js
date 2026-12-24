@@ -4,6 +4,7 @@ import * as crypto from './crypto.js';
 import { CallSession } from './calls.js';
 import * as media from './media.js';
 import { Camera, cameraSupported } from './camera.js';
+import * as groups from './groups.js';
 import { Sounds } from './sounds.js';
 import * as store from './storage.js';
 
@@ -137,11 +138,13 @@ function tickGlyph(message) {
 
 // -------------------------------------------------------------------- views ---
 
-const VIEWS = ['signin', 'home', 'list', 'profile', 'chat'];
+const VIEWS = ['signin', 'home', 'list', 'groups', 'group', 'profile', 'chat'];
 const VIEW_HEADINGS = {
   signin: 'signin-title',
   home: 'home-title',
   list: 'list-title',
+  groups: 'groups-title',
+  group: 'group-title',
   profile: 'profile-title',
   chat: 'chat-title',
 };
@@ -541,6 +544,7 @@ async function afterSignIn() {
   // it is the first tab in the order Vikash asked for.
   showView('home');
   void loadHome();
+  renderGroupList();
   $('conn-status').textContent = 'Connecting…';
   announce(`Signed in as ${state.session.displayName || 'you'}`);
 
@@ -1015,6 +1019,8 @@ function handleIncomingMessage(message) {
   // A call control message (offer, answer, ICE candidate, hang-up) travels as an
   // ordinary sealed envelope. It is for the call module, never for the chat log.
   if (calls && calls.handleControl(peerId, message.text)) return;
+  // A group key travels as a sealed control message and never enters a chat log.
+  if (handleGroupControl(peerId, message.text)) return;
   addMessageToChat(peerId, {
     baseId: message.baseId,
     peerId,
@@ -1144,6 +1150,61 @@ function wireEvents() {
 
   wireTabs();
   $('btn-home-refresh').addEventListener('click', () => void loadHome());
+  $('btn-group-create').addEventListener('click', () => openGroupCreate());
+  $('btn-group-create-close').addEventListener('click', () => closeGroupCreate());
+  $('form-group-create').addEventListener('submit', (event) => void submitGroupCreate(event));
+  $('btn-groups-refresh').addEventListener('click', () => {
+    renderGroupList();
+    setGroupsStatus('Groups refreshed.');
+    announce('Groups refreshed.');
+  });
+  $('btn-group-back').addEventListener('click', () => {
+    state.currentGroup = null;
+    showView('groups');
+    renderGroupList();
+  });
+  $('form-group-send').addEventListener('submit', (event) => {
+    event.preventDefault();
+    void sendGroupMessage();
+  });
+  $('group-composer').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      void sendGroupMessage();
+    }
+  });
+  $('btn-group-menu').addEventListener('click', () => {
+    const menu = $('group-menu');
+    const open = Boolean(menu && menu.hidden);
+    if (menu) menu.hidden = !open;
+    $('btn-group-menu').setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      announce('More options open.');
+      $('btn-group-members').focus();
+    }
+  });
+  $('btn-group-menu-close').addEventListener('click', () => {
+    $('group-menu').hidden = true;
+    $('btn-group-menu').setAttribute('aria-expanded', 'false');
+    $('btn-group-menu').focus();
+    announce('More options closed.');
+  });
+  $('btn-group-members').addEventListener('click', () => {
+    const list = $('group-member-list');
+    const group = knownGroups()[state.currentGroup];
+    if (!list || !group) return;
+    list.textContent = '';
+    for (const memberId of group.members || []) {
+      const item = document.createElement('li');
+      item.className = 'notice';
+      item.textContent = memberId === state.session.accountId ? 'You' : peerName(memberId);
+      list.append(item);
+    }
+    list.hidden = false;
+    announce(`${(group.members || []).length} members.`);
+  });
+  $('btn-group-leave').addEventListener('click', () => leaveCurrentGroup());
+
   $('btn-home-more').addEventListener('click', () => {
     const panel = $('home-more-panel');
     setHomeMoreOpen(Boolean(panel && panel.hidden));
@@ -1232,7 +1293,7 @@ function wireEvents() {
 
 // ------------------------------------------------------------------- tabs ---
 
-const TAB_VIEWS = ['home', 'list', 'profile'];
+const TAB_VIEWS = ['home', 'list', 'groups', 'profile'];
 
 function syncTabs(name) {
   for (const view of TAB_VIEWS) {
@@ -1245,18 +1306,22 @@ function syncTabs(name) {
 }
 
 function wireTabs() {
-  for (const [id, view] of [['tab-home', 'home'], ['tab-chats', 'list'], ['tab-profile', 'profile']]) {
+  for (const [id, view] of [['tab-home', 'home'], ['tab-chats', 'list'], ['tab-groups', 'groups'], ['tab-profile', 'profile']]) {
     const button = $(id);
     if (!button) continue;
     button.addEventListener('click', () => {
       showView(view);
       if (view === 'home') void loadHome();
+      if (view === 'groups') {
+        renderGroupList();
+        setGroupsStatus('');
+      }
       if (view === 'profile') showAccountId();
     });
     button.addEventListener('keydown', (event) => {
       if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
       event.preventDefault();
-      const order = ['tab-home', 'tab-chats', 'tab-profile'];
+      const order = ['tab-home', 'tab-chats', 'tab-groups', 'tab-profile'];
       const at = order.indexOf(id);
       const nextId = order[(at + (event.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length];
       $(nextId)?.focus();
@@ -1278,6 +1343,9 @@ function showAccountId() {
 let homeLoaded = false;
 let seenAnnouncements = new Set();
 let isAdminAccount = false;
+// Groups: which one is open, and the decrypted messages per group.
+state.currentGroup = null;
+state.groupMessages = new Map();
 
 function formatNoticeDate(ms) {
   if (!ms) return '';
@@ -2143,6 +2211,326 @@ async function sendPendingPhoto() {
   } else {
     $('photo-status').textContent = 'The photo was not sent. Press Send photo to try again.';
   }
+}
+
+// ----------------------------------------------------------------- groups ---
+
+const GROUP_STORE_PREFIX = 'pchat.groups.';
+
+function loadLocalGroups() {
+  if (!state.session) return {};
+  try {
+    return JSON.parse(localStorage.getItem(GROUP_STORE_PREFIX + state.session.accountId) || '{}');
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalGroups(map) {
+  if (!state.session) return;
+  try {
+    localStorage.setItem(GROUP_STORE_PREFIX + state.session.accountId, JSON.stringify(map));
+  } catch {
+    /* storage full: the server still has the group, only the key would be lost */
+  }
+}
+
+/** Every group this device knows a key for. */
+function knownGroups() {
+  return loadLocalGroups();
+}
+
+function setGroupsStatus(text) {
+  const node = $('groups-status');
+  if (node) node.textContent = text;
+}
+
+function renderGroupList() {
+  const list = $('group-list');
+  const empty = $('groups-empty');
+  if (!list) return;
+  const known = knownGroups();
+  const entries = Object.entries(known).sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0));
+  list.textContent = '';
+  if (empty) empty.hidden = entries.length > 0;
+
+  for (const [groupId, group] of entries) {
+    const item = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    const count = (group.members || []).length;
+    button.textContent = `${group.name || 'Group'}, ${count} ${count === 1 ? 'member' : 'members'}`;
+    button.setAttribute('aria-label', `Open group ${group.name || 'group'}, ${count} members`);
+    button.addEventListener('click', () => void openGroupScreen(groupId));
+    item.append(button);
+    list.append(item);
+  }
+}
+
+function renderMembersPicker() {
+  const list = $('group-members-picker');
+  if (!list) return;
+  list.textContent = '';
+  const me = state.session && state.session.accountId;
+  for (const entry of state.peers.values()) {
+    if (!entry || entry.accountId === me) continue;
+    const item = document.createElement('li');
+    item.className = 'notice';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = entry.displayName || 'Someone';
+    button.dataset.accountId = entry.accountId;
+    button.setAttribute('aria-pressed', 'false');
+    button.addEventListener('click', () => {
+      const pressed = button.getAttribute('aria-pressed') === 'true';
+      button.setAttribute('aria-pressed', pressed ? 'false' : 'true');
+      announce(`${button.textContent} ${pressed ? 'removed from' : 'added to'} the group.`);
+    });
+    item.append(button);
+    list.append(item);
+  }
+}
+
+function openGroupCreate() {
+  const panel = $('group-create-panel');
+  if (!panel) return;
+  panel.hidden = false;
+  $('btn-group-create').setAttribute('aria-expanded', 'true');
+  $('group-name').value = '';
+  $('group-create-status').textContent = '';
+  renderMembersPicker();
+  announce('Create a group. Type a name, then press the people who should be in it.');
+  $('group-name').focus();
+  // The list of people can be a few minutes old; ask the server for a fresh one.
+  void refreshDirectory().then(() => renderMembersPicker());
+}
+
+function closeGroupCreate({ focusButton = true } = {}) {
+  const panel = $('group-create-panel');
+  if (!panel || panel.hidden) return;
+  panel.hidden = true;
+  $('btn-group-create').setAttribute('aria-expanded', 'false');
+  if (focusButton) {
+    $('btn-group-create').focus();
+    announce('Group form closed.');
+  }
+}
+
+async function submitGroupCreate(event) {
+  event.preventDefault();
+  const name = $('group-name').value.trim();
+  const status = $('group-create-status');
+  if (name.length < 2) {
+    if (status) status.textContent = 'A group needs a name.';
+    announce('A group needs a name.');
+    $('group-name').focus();
+    return;
+  }
+  const members = Array.from(
+    document.querySelectorAll('#group-members-picker button[aria-pressed="true"]'),
+  )
+    .map((button) => button.dataset.accountId)
+    .filter(Boolean);
+
+  $('btn-group-create-submit').disabled = true;
+  if (status) status.textContent = 'Creating the group.';
+  try {
+    const created = await api.createGroup({ name, members });
+    const group = created.group;
+    const key = groups.createGroupKey();
+    const known = knownGroups();
+    known[group.id] = {
+      name: group.name,
+      members: group.members,
+      key,
+      updatedAt: Date.now(),
+    };
+    saveLocalGroups(known);
+
+    // The key goes to every member inside an ordinary sealed envelope, so the
+    // server never sees it.
+    for (const memberId of group.members) {
+      if (memberId === state.session.accountId) continue;
+      try {
+        await messenger.sendText(
+          memberId,
+          groups.keyControl({ groupId: group.id, name: group.name, members: group.members, key }),
+        );
+      } catch (err) {
+        announce(`The group was made, but ${peerName(memberId)} could not be sent the key yet.`);
+      }
+    }
+
+    renderGroupList();
+    closeGroupCreate({ focusButton: false });
+    if (status) status.textContent = 'Group created.';
+    announce(`Group ${group.name} created with ${group.members.length} members.`);
+    showView('groups');
+    $('groups-title')?.focus();
+  } catch (err) {
+    const text = `The group could not be created: ${(err && err.message) || 'unknown error'}.`;
+    if (status) status.textContent = text;
+    announce(text);
+  } finally {
+    $('btn-group-create-submit').disabled = false;
+  }
+}
+
+/** A group key arrived from another member: keep it and take the group in. */
+function handleGroupControl(peerId, text) {
+  if (!groups.isGroupControl(text)) return false;
+  const payload = groups.decodeControl(text);
+  if (!payload || payload.kind !== 'group-key' || !payload.groupId || !payload.key) return true;
+  const known = knownGroups();
+  const existing = known[payload.groupId];
+  known[payload.groupId] = {
+    name: payload.name || (existing && existing.name) || 'Group',
+    members: payload.members || (existing && existing.members) || [peerId],
+    key: payload.key,
+    updatedAt: Date.now(),
+  };
+  saveLocalGroups(known);
+  renderGroupList();
+  announce(`You were added to the group ${known[payload.groupId].name}.`);
+  if (state.view === 'group' && state.currentGroup === payload.groupId) {
+    void refreshGroupHistory();
+  }
+  return true;
+}
+
+async function openGroupScreen(groupId) {
+  const known = knownGroups();
+  const group = known[groupId];
+  if (!group) {
+    announce('That group is not on this device.');
+    return;
+  }
+  state.currentGroup = groupId;
+  $('group-title').textContent = group.name || 'Group';
+  const count = (group.members || []).length;
+  $('group-presence').textContent = `${count} ${count === 1 ? 'member' : 'members'}`;
+  $('group-menu').hidden = true;
+  $('group-member-list').hidden = true;
+  showView('group');
+  renderGroupLog();
+  announce(`Group ${group.name} open. ${count} members.`);
+  await refreshGroupHistory();
+  $('group-log')?.focus();
+}
+
+function renderGroupLog() {
+  const log = $('group-log');
+  if (!log) return;
+  const groupId = state.currentGroup;
+  const messages = state.groupMessages.get(groupId) || [];
+  log.textContent = '';
+  if (messages.length === 0) {
+    const item = document.createElement('li');
+    item.className = 'msg in';
+    item.textContent = 'No messages in this group yet.';
+    log.append(item);
+    return;
+  }
+  const me = state.session && state.session.accountId;
+  for (const message of messages) {
+    const item = document.createElement('li');
+    item.className = `msg ${message.senderAccountId === me ? 'out' : 'in'}`;
+    const who = message.senderAccountId === me ? 'You' : peerName(message.senderAccountId);
+    item.setAttribute('aria-label', `${who}, ${formatTime(message.createdAt)}: ${message.text}`);
+    const bubble = document.createElement('p');
+    bubble.className = 'bubble';
+    bubble.textContent = message.text;
+    item.append(bubble);
+    log.append(item);
+  }
+}
+
+/** Pulls the group's history and decrypts what this device has a key for. */
+async function refreshGroupHistory() {
+  const groupId = state.currentGroup;
+  const known = knownGroups();
+  const group = known[groupId];
+  if (!groupId || !group) return;
+  try {
+    const response = await api.groupMessages(groupId, 0);
+    const stored = (response && response.messages) || [];
+    const decrypted = [];
+    for (const message of stored) {
+      try {
+        const text = await groups.openGroupText(group.key, message.iv, message.ciphertext);
+        decrypted.push({ ...message, text });
+      } catch {
+        // A message sealed with a key we do not hold: skip it rather than
+        // showing rubbish. This is what a member sees after a key rotation.
+      }
+    }
+    state.groupMessages.set(groupId, decrypted);
+    if (state.currentGroup === groupId) renderGroupLog();
+    if (state.view === 'group') {
+      const count = decrypted.length;
+      $('group-presence').textContent =
+        `${(group.members || []).length} members, ${count} message${count === 1 ? '' : 's'}`;
+    }
+  } catch (err) {
+    announce(`The group history could not be loaded: ${(err && err.message) || 'unknown error'}.`);
+  }
+}
+
+async function sendGroupMessage() {
+  const groupId = state.currentGroup;
+  const known = knownGroups();
+  const group = known[groupId];
+  const composer = $('group-composer');
+  const text = (composer.value || '').trim();
+  if (!groupId || !group) return;
+  if (!text) {
+    announce('Type a message first');
+    composer.focus();
+    return;
+  }
+  if (!messenger || messenger.state !== 'online') {
+    announce('Not connected right now. A group message needs the connection.');
+    return;
+  }
+  $('btn-group-send').disabled = true;
+  try {
+    const sealed = await groups.sealGroupText(group.key, text);
+    await api.postGroupMessage(groupId, sealed);
+    composer.value = '';
+    await refreshGroupHistory();
+    announce('Sent to the group.');
+  } catch (err) {
+    announce(`The group message was not sent: ${(err && err.message) || 'unknown error'}.`);
+  } finally {
+    $('btn-group-send').disabled = false;
+  }
+}
+
+function leaveCurrentGroup() {
+  const groupId = state.currentGroup;
+  const known = knownGroups();
+  const group = known[groupId];
+  if (!groupId || !group) return;
+  askConfirm({
+    title: `Leave ${group.name}?`,
+    text: 'You will stop receiving its messages. What you have already read stays on this device. You can only come back if someone adds you again.',
+    yesLabel: 'Leave the group',
+    onYes: async () => {
+      try {
+        await api.updateGroup(groupId, { leave: true });
+        delete known[groupId];
+        saveLocalGroups(known);
+        state.groupMessages.delete(groupId);
+        closeConfirm({ focusBack: false });
+        renderGroupList();
+        showView('groups');
+        announce(`You left ${group.name}.`);
+        $('groups-title')?.focus();
+      } catch (err) {
+        announce(`Leaving did not go through: ${(err && err.message) || 'unknown error'}.`);
+      }
+    },
+  });
 }
 
 // ------------------------------------------------------------- chat menu ---
