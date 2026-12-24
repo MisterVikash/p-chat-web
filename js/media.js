@@ -112,9 +112,13 @@ export async function openBlob(ciphertext, mediaKey, mediaIv, mimeType) {
  * Uploads one sealed blob with progress. XHR is used instead of fetch because
  * only XHR reports upload progress in every browser.
  */
-export function uploadMedia({ serverUrl, token, kind, recipients, ciphertext, onProgress }) {
+export function uploadMedia({ serverUrl, token, kind, recipients, ciphertext, onProgress, onStart }) {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
+    // The caller gets the request so it can cancel it. On a metered connection
+    // (Vikash has 2.5 GB a day) being unable to stop a 20 MB upload is a real
+    // problem, not a nicety.
+    if (typeof onStart === 'function') onStart(request);
     request.open('POST', `${String(serverUrl).replace(/\/+$/, '')}/api/v1/media`);
     request.setRequestHeader('authorization', `Bearer ${token}`);
     request.setRequestHeader('content-type', 'application/octet-stream');
@@ -147,6 +151,11 @@ export function uploadMedia({ serverUrl, token, kind, recipients, ciphertext, on
       const error = new Error(message);
       error.code = (data && data.code) || `HTTP_${request.status}`;
       error.status = request.status;
+      reject(error);
+    };
+    request.onabort = () => {
+      const error = new Error('cancelled');
+      error.code = 'CANCELLED';
       reject(error);
     };
     request.onerror = () => reject(new Error('The upload was interrupted. Check the connection.'));

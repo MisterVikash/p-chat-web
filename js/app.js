@@ -1361,6 +1361,9 @@ function cancelVideo() {
 
 // ---------------------------------------------------------------- sending ---
 
+let activeUpload = null; // the XMLHttpRequest of the upload in progress
+let uploadCancelled = false;
+
 function showUpload(label) {
   $('upload-wrap').hidden = false;
   $('upload-label').textContent = label;
@@ -1376,6 +1379,8 @@ function setUploadProgress(percent, label) {
 function hideUpload() {
   $('upload-wrap').hidden = true;
   $('upload-progress').value = 0;
+  activeUpload = null;
+  uploadCancelled = false;
 }
 
 /**
@@ -1417,6 +1422,9 @@ async function uploadAndSend({ kind, blob, mimeType, durationMs }) {
       kind,
       recipients: [peerId],
       ciphertext: sealed.ciphertext,
+      onStart: (request) => {
+        activeUpload = request;
+      },
       onProgress: (percent) => {
         setUploadProgress(percent);
         // Announce twice, not sixty times: halfway and done.
@@ -1448,7 +1456,14 @@ async function uploadAndSend({ kind, blob, mimeType, durationMs }) {
     announce(done);
     return true;
   } catch (err) {
+    const wasCancelled = uploadCancelled || (err && err.code === 'CANCELLED');
     hideUpload();
+    if (wasCancelled) {
+      const message = `Upload cancelled. The ${label} was not sent. Press Send again whenever you want.`;
+      showAlert(message);
+      announce(message);
+      return false;
+    }
     const message = media.mediaErrorMessage(err, kind);
     showAlert(`${message} Press Send again to retry.`);
     announce(`${message} Press Send again to retry.`);
@@ -1660,6 +1675,13 @@ function wireMediaEvents() {
   });
 
   $('btn-rec-send').addEventListener('click', () => void sendPendingVoice());
+
+  $('btn-upload-cancel').addEventListener('click', () => {
+    if (!activeUpload) return;
+    uploadCancelled = true;
+    announce('Cancelling the upload');
+    activeUpload.abort();
+  });
 
   $('btn-video').addEventListener('click', () => openVideoPicker('camera'));
   $('btn-video-gallery').addEventListener('click', () => openVideoPicker('gallery'));
