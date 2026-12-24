@@ -1302,6 +1302,78 @@ function renderReports(reports) {
   }
 }
 
+function renderAdminQueue(reports) {
+  const list = $('admin-report-list');
+  const empty = $('admin-queue-empty');
+  if (!list) return;
+  list.textContent = '';
+  if (empty) empty.hidden = reports.length > 0;
+
+  for (const report of reports) {
+    const item = document.createElement('li');
+    item.className = 'notice';
+
+    const target = report.targetName || 'a deleted account';
+    const reporter = report.reporterName || 'someone';
+    const what = report.scope === 'message' ? 'a message' : 'the chat';
+    const status = REPORT_STATUS_TEXT[report.status] || report.status;
+
+    const heading = document.createElement('p');
+    heading.className = 'notice-title';
+    heading.textContent = `Report about ${what} with ${target}`;
+
+    const meta = document.createElement('p');
+    meta.className = 'notice-meta';
+    meta.textContent = `Reported by ${reporter} on ${formatNoticeDate(report.createdAt)}. Status: ${status}.`;
+
+    const row = document.createElement('div');
+    row.className = 'row';
+
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.textContent = `Open the chat with ${target}`;
+    open.addEventListener('click', () => {
+      if (typeof report.targetAccountId !== 'string') return;
+      void openChat(report.targetAccountId);
+    });
+
+    const reviewed = document.createElement('button');
+    reviewed.type = 'button';
+    reviewed.textContent = 'Mark as reviewed';
+    reviewed.disabled = report.status !== 'pending';
+    reviewed.addEventListener('click', () => void markReport(report.id, 'reviewed'));
+
+    const actioned = document.createElement('button');
+    actioned.type = 'button';
+    actioned.textContent = 'Mark action taken';
+    actioned.disabled = report.status === 'actioned';
+    actioned.addEventListener('click', () => void markReport(report.id, 'actioned'));
+
+    row.append(open, reviewed, actioned);
+    item.append(heading, meta, row);
+    item.setAttribute(
+      'aria-label',
+      `${heading.textContent}. ${meta.textContent}`,
+    );
+    list.append(item);
+  }
+}
+
+async function markReport(reportId, status) {
+  const line = $('admin-queue-status');
+  try {
+    await api.setReportStatus(reportId, status);
+    const text = status === 'reviewed' ? 'Report marked as reviewed.' : 'Report marked as action taken.';
+    if (line) line.textContent = text;
+    announce(text);
+    await loadHome();
+  } catch (err) {
+    const text = `The report could not be updated: ${(err && err.message) || 'unknown error'}.`;
+    if (line) line.textContent = text;
+    announce(text);
+  }
+}
+
 async function loadHome() {
   if (!state.session) return;
   const status = $('home-status');
@@ -1315,6 +1387,19 @@ async function loadHome() {
     isAdminAccount = Boolean(me && me.isAdmin);
     const compose = $('announce-compose');
     if (compose) compose.hidden = !isAdminAccount;
+
+    const queue = $('admin-queue');
+    if (queue) queue.hidden = !isAdminAccount;
+    if (isAdminAccount) {
+      try {
+        const all = await api.allReports();
+        renderAdminQueue((all && all.reports) || []);
+      } catch (err) {
+        renderAdminQueue([]);
+        const line = $('admin-queue-status');
+        if (line) line.textContent = `The report queue could not be loaded: ${(err && err.message) || 'unknown error'}.`;
+      }
+    }
 
     const announcements = (feed && feed.announcements) || [];
     const fresh = announcements.filter((item) => !seenAnnouncements.has(item.id));

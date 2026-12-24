@@ -86,6 +86,14 @@ export class Api {
     return this.request('/api/v1/reports/mine');
   }
 
+  allReports() {
+    return this.request('/api/v1/reports');
+  }
+
+  setReportStatus(reportId, status) {
+    return this.request(`/api/v1/reports/${reportId}`, { method: 'PATCH', body: { status } });
+  }
+
   // --- login -------------------------------------------------------------
 
   registerLegacy({ accountId, deviceId, identityKey, signedPreKey, oneTimePreKeys }) {
