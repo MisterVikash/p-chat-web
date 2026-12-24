@@ -235,19 +235,32 @@
         <ol id="group-log" class="log" role="log" aria-live="off" aria-label="Group messages" tabindex="0"></ol>
 
         <form id="form-group-send" class="composer" novalidate>
-          <div class="field">
-            <label for="group-composer">Message to the group</label>
-            <textarea id="group-composer" rows="2" placeholder="Type a message"></textarea>
-            <p class="hint">Enter sends. Shift and Enter starts a new line.</p>
+          <div class="composer-row">
+            <button id="btn-group-attach" type="button" aria-expanded="false" aria-controls="group-attach-menu">
+              Attach
+            </button>
+            <div class="field">
+              <label for="group-composer">Message to the group</label>
+              <textarea id="group-composer" rows="1" placeholder="Type a message"></textarea>
+              <p class="hint">Enter sends. Shift and Enter starts a new line.</p>
+            </div>
+            <button id="btn-group-camera" type="button">Camera</button>
+            <button id="btn-group-send" type="submit" class="primary">Send to the group</button>
           </div>
-          <button id="btn-group-send" type="submit" class="primary">Send to the group</button>
-          <button id="btn-group-attach" type="button" aria-describedby="group-attach-hint">
-            Attach a file
+          <ul id="group-attach-menu" class="menu-list" hidden aria-label="What to attach to the group">
+            <li><button id="btn-group-gallery" type="button">Gallery: photo or video</button></li>
+            <li><button id="btn-group-document" type="button">Document</button></li>
+            <li><button id="btn-group-audio" type="button">Audio, or record a voice message</button></li>
+            <li><button id="btn-group-poll" type="button">Poll</button></li>
+            <li><button id="btn-group-attach-close" type="button">Close this menu</button></li>
+          </ul>
+          <button id="btn-group-record" type="button" class="visually-hidden" aria-pressed="false">
+            Record voice message
           </button>
-          <button id="btn-group-record" type="button">Record a voice message</button>
           <input id="group-file" type="file" hidden />
+          <input id="group-video-input" type="file" accept="video/*" hidden />
           <p id="group-attach-hint" class="hint">
-            The file is locked on this device before it is uploaded, and only the group can open it.
+            Anything you attach is locked on this device first, and only the group can open it.
           </p>
         </form>
       </section>
@@ -336,40 +349,6 @@
           <p id="report-status" class="status" role="status" aria-live="polite"></p>
         </section>
 
-        <section id="poll-panel" class="panel" hidden aria-labelledby="poll-title">
-          <h2 id="poll-title" class="panel-title">New poll</h2>
-          <div class="field">
-            <label for="poll-question">Question</label>
-            <input id="poll-question" type="text" maxlength="140" required />
-          </div>
-          <div class="field">
-            <label for="poll-option-1">Option 1</label>
-            <input id="poll-option-1" type="text" maxlength="60" required />
-          </div>
-          <div class="field">
-            <label for="poll-option-2">Option 2</label>
-            <input id="poll-option-2" type="text" maxlength="60" required />
-          </div>
-          <div class="field">
-            <label for="poll-option-3">Option 3, if you need it</label>
-            <input id="poll-option-3" type="text" maxlength="60" />
-          </div>
-          <div class="field">
-            <label for="poll-option-4">Option 4, if you need it</label>
-            <input id="poll-option-4" type="text" maxlength="60" />
-          </div>
-          <div class="field">
-            <label for="poll-option-5">Option 5, if you need it</label>
-            <input id="poll-option-5" type="text" maxlength="60" />
-          </div>
-          <div class="field">
-            <label for="poll-option-6">Option 6, if you need it</label>
-            <input id="poll-option-6" type="text" maxlength="60" />
-          </div>
-          <p id="poll-status" class="status" role="status" aria-live="polite"></p>
-          <button id="btn-poll-send" type="button" class="primary">Send the poll</button>
-          <button id="btn-poll-close" type="button">Close this form</button>
-        </section>
 
         <section id="search-panel" class="panel" hidden aria-labelledby="search-title">
           <h2 id="search-title" class="panel-title">Search in this chat</h2>
@@ -551,6 +530,43 @@
           <audio id="rec-audio" controls hidden></audio>
         </section>
 
+      <!-- The poll form is used from a chat and from a group, so it lives outside
+           both views. -->
+      <section id="poll-panel" class="panel" hidden aria-labelledby="poll-title">
+          <h2 id="poll-title" class="panel-title">New poll</h2>
+          <div class="field">
+            <label for="poll-question">Question</label>
+            <input id="poll-question" type="text" maxlength="140" required />
+          </div>
+          <div class="field">
+            <label for="poll-option-1">Option 1</label>
+            <input id="poll-option-1" type="text" maxlength="60" required />
+          </div>
+          <div class="field">
+            <label for="poll-option-2">Option 2</label>
+            <input id="poll-option-2" type="text" maxlength="60" required />
+          </div>
+          <div class="field">
+            <label for="poll-option-3">Option 3, if you need it</label>
+            <input id="poll-option-3" type="text" maxlength="60" />
+          </div>
+          <div class="field">
+            <label for="poll-option-4">Option 4, if you need it</label>
+            <input id="poll-option-4" type="text" maxlength="60" />
+          </div>
+          <div class="field">
+            <label for="poll-option-5">Option 5, if you need it</label>
+            <input id="poll-option-5" type="text" maxlength="60" />
+          </div>
+          <div class="field">
+            <label for="poll-option-6">Option 6, if you need it</label>
+            <input id="poll-option-6" type="text" maxlength="60" />
+          </div>
+          <p id="poll-status" class="status" role="status" aria-live="polite"></p>
+          <button id="btn-poll-send" type="button" class="primary">Send the poll</button>
+          <button id="btn-poll-close" type="button">Close this form</button>
+        </section>
+
       <!-- A confirmation has to be reachable from every screen, so it lives
            outside the individual views. -->
       <section id="confirm-panel" class="panel" hidden aria-labelledby="confirm-title">
@@ -568,6 +584,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-29"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-30"></script>
   </body>
 </html>
