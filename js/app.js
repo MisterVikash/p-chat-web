@@ -1041,9 +1041,17 @@ function renderChat() {
       : `${who}, ${formatTime(message.sentAt)}: ${summary}`;
     item.setAttribute('aria-label', spoken);
 
+    const payload = parsePollPayload(message.text);
+    if (payload && payload.kind === 'vote') {
+      // A vote is counted, not shown: it would only be noise in the log.
+      continue;
+    }
+
     let bubble;
     if (message.media) {
       bubble = renderMediaBubble(message, name);
+    } else if (payload && payload.kind === 'poll') {
+      bubble = renderPollBubble(payload.poll, message, peerId);
     } else {
       bubble = document.createElement('p');
       bubble.className = 'bubble';
@@ -2562,6 +2570,181 @@ function toggleNotifications() {
   const on = Boolean(stored && stored.token) && Notification.permission === 'granted';
   if (on) void disableNotifications();
   else void enableNotifications();
+}
+
+// ------------------------------------------------------------------ polls ---
+
+/**
+ * A poll is an ordinary encrypted message that happens to be JSON:
+ *   { k: 'poll', id, q, opts: [...], multi: false }
+ * and a vote is another one:
+ *   { k: 'vote', pollId, choice }
+ * The server sees ciphertext for both and never learns the question, the
+ * options or who voted for what.
+ */
+
+function parsePollPayload(text) {
+  if (typeof text !== 'string' || text[0] !== '{') return null;
+  try {
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (parsed.k === 'poll' && parsed.id && Array.isArray(parsed.opts)) return { kind: 'poll', poll: parsed };
+    if (parsed.k === 'vote' && parsed.pollId && Number.isInteger(parsed.choice)) {
+      return { kind: 'vote', vote: parsed };
+    }
+  } catch {
+    /* an ordinary message that starts with a brace */
+  }
+  return null;
+}
+
+/** Every vote in this chat, counted by poll. */
+function tallyVotes(peerId) {
+  const messages = state.messages.get(peerId) || [];
+  const votes = new Map();
+  const me = state.session.accountId;
+  for (const message of messages) {
+    const parsed = parsePollPayload(message.text);
+    if (!parsed || parsed.kind !== 'vote') continue;
+    const voter = message.senderAccountId || (message.direction === 'out' ? me : peerId);
+    const poll = votes.get(parsed.vote.pollId) || new Map();
+    poll.set(voter, parsed.vote.choice);
+    votes.set(parsed.vote.pollId, poll);
+  }
+  return votes;
+}
+
+function renderPollBubble(poll, message, peerId) {
+  const holder = document.createElement('div');
+  holder.className = 'poll';
+  const question = document.createElement('p');
+  question.className = 'poll-question';
+  question.textContent = poll.q;
+  holder.append(question);
+
+  const votes = tallyVotes(peerId).get(poll.id) || new Map();
+  const counts = poll.opts.map(() => 0);
+  for (const choice of votes.values()) {
+    if (counts[choice] !== undefined) counts[choice] += 1;
+  }
+  const myChoice = votes.get(state.session.accountId);
+  const total = votes.size;
+
+  const list = document.createElement('ul');
+  list.className = 'poll-options';
+  poll.opts.forEach((option, index) => {
+    const item = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    const count = counts[index];
+    const chosen = myChoice === index;
+    button.textContent = `${option}: ${count} ${count === 1 ? 'vote' : 'votes'}${chosen ? ', your choice' : ''}`;
+    button.setAttribute('aria-pressed', chosen ? 'true' : 'false');
+    button.addEventListener('click', () => void voteInPoll(poll.id, index));
+    item.append(button);
+    list.append(item);
+  });
+  holder.append(list);
+
+  const summary = document.createElement('p');
+  summary.className = 'poll-summary';
+  // Counts are what this device has seen. Until the other side's votes have
+  // arrived, that is not the whole picture, and it says so.
+  summary.textContent = `${total} ${total === 1 ? 'vote' : 'votes'} on this device`;
+  holder.append(summary);
+  return holder;
+}
+
+async function voteInPoll(pollId, choice) {
+  const peerId = state.currentPeer;
+  if (!peerId) return;
+  if (!messenger || messenger.state !== 'online') {
+    announce('Not connected right now. Your vote was not sent.');
+    return;
+  }
+  try {
+    const message = await messenger.sendText(
+      peerId,
+      JSON.stringify({ k: 'vote', pollId, choice }),
+    );
+    addMessageToChat(peerId, message);
+    renderChat();
+    announce('Vote sent.');
+  } catch (err) {
+    announce(`Your vote was not sent: ${(err && err.message) || 'unknown error'}.`);
+  }
+}
+
+function openPollForm() {
+  const panel = $('poll-panel');
+  if (!panel) return;
+  if (!state.currentPeer) {
+    announce('Open a chat before making a poll');
+    return;
+  }
+  panel.hidden = false;
+  $('poll-status').textContent = '';
+  for (const id of ['poll-question', 'poll-option-1', 'poll-option-2', 'poll-option-3', 'poll-option-4', 'poll-option-5', 'poll-option-6']) {
+    $(id).value = '';
+  }
+  announce('New poll. Type the question, then at least two options.');
+  $('poll-question').focus();
+}
+
+function closePollForm({ focusBack = true } = {}) {
+  const panel = $('poll-panel');
+  if (!panel || panel.hidden) return;
+  panel.hidden = true;
+  if (focusBack) {
+    $('btn-attach').focus();
+    announce('Poll form closed.');
+  }
+}
+
+async function sendPoll() {
+  const peerId = state.currentPeer;
+  const status = $('poll-status');
+  if (!peerId) return;
+  const question = ($('poll-question').value || '').trim();
+  const options = [];
+  for (let i = 1; i <= 6; i += 1) {
+    const value = ($(`poll-option-${i}`).value || '').trim();
+    if (value) options.push(value);
+  }
+  if (question.length < 2) {
+    if (status) status.textContent = 'A poll needs a question.';
+    announce('A poll needs a question.');
+    $('poll-question').focus();
+    return;
+  }
+  if (options.length < 2) {
+    if (status) status.textContent = 'A poll needs at least two options.';
+    announce('A poll needs at least two options.');
+    $('poll-option-2').focus();
+    return;
+  }
+  if (!messenger || messenger.state !== 'online') {
+    if (status) status.textContent = 'Not connected right now. The poll was not sent.';
+    return;
+  }
+  $('btn-poll-send').disabled = true;
+  try {
+    const id = crypto.randomId();
+    const message = await messenger.sendText(
+      peerId,
+      JSON.stringify({ k: 'poll', id, q: question, opts: options, multi: false }),
+    );
+    addMessageToChat(peerId, message);
+    renderChat();
+    closePollForm({ focusBack: false });
+    announce('Poll sent.');
+  } catch (err) {
+    const text = `The poll was not sent: ${(err && err.message) || 'unknown error'}.`;
+    if (status) status.textContent = text;
+    announce(text);
+  } finally {
+    $('btn-poll-send').disabled = false;
+  }
 }
 
 // ----------------------------------------------------------------- groups ---
@@ -4190,6 +4373,12 @@ function wireMediaEvents() {
     setAttachMenuOpen(false);
     $('video-input-gallery').click();
   });
+  $('btn-attach-poll').addEventListener('click', () => {
+    setAttachMenuOpen(false);
+    openPollForm();
+  });
+  $('btn-poll-send').addEventListener('click', () => void sendPoll());
+  $('btn-poll-close').addEventListener('click', () => closePollForm());
   $('btn-attach-audio').addEventListener('click', () => {
     setAttachMenuOpen(false);
     state.recordTarget = 'peer';
