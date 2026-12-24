@@ -107,6 +107,16 @@ export function updateMessage(accountId, peerId, baseId, patch) {
   return changed;
 }
 
+/** A group's history lives on this device only: the server keeps none. */
+export function getGroupMessages(accountId, groupId) {
+  return read(`group.${accountId}.${groupId}`, []);
+}
+
+export function saveGroupMessages(accountId, groupId, messages) {
+  const trimmed = messages.slice(-MAX_MESSAGES_PER_CHAT);
+  write(`group.${accountId}.${groupId}`, trimmed);
+}
+
 export function getChatPeers(accountId) {
   const peers = [];
   for (let i = 0; i < localStorage.length; i += 1) {

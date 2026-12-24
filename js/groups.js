@@ -53,6 +53,29 @@ export function keyControl({ groupId, name, members, createdBy, keyring }) {
   return encodeControl({ kind: 'group-key', groupId, name, members, createdBy, keyring });
 }
 
+/** One group message, already sealed with the group key, handed to each member. */
+export function messageControl(entry) {
+  return encodeControl({
+    kind: 'group-msg',
+    groupId: entry.groupId,
+    id: entry.id,
+    iv: entry.iv,
+    ciphertext: entry.ciphertext,
+    senderAccountId: entry.senderAccountId,
+    createdAt: entry.createdAt,
+  });
+}
+
+/** "Send me the group history I am missing, from this message on." */
+export function historyRequestControl({ groupId, after }) {
+  return encodeControl({ kind: 'history-req', groupId, after: after || null });
+}
+
+/** A batch of history, oldest first, and whether more is waiting. */
+export function historyResponseControl({ groupId, messages, more }) {
+  return encodeControl({ kind: 'history-res', groupId, messages, more: Boolean(more) });
+}
+
 /** A fresh 256-bit key, base64. */
 export function createGroupKey() {
   const raw = crypto.getRandomValues(new Uint8Array(32));

@@ -1567,6 +1567,8 @@ let isAdminAccount = false;
 // Groups: which one is open, and the decrypted messages per group.
 state.currentGroup = null;
 state.groupMessages = new Map();
+// The sealed entries themselves, so this device can pass history to a peer.
+state.groupRaw = new Map();
 
 function formatNoticeDate(ms) {
   if (!ms) return '';
@@ -3012,8 +3014,21 @@ async function submitGroupCreate(event) {
 function handleGroupControl(peerId, text) {
   if (!groups.isGroupControl(text)) return false;
   const payload = groups.decodeControl(text);
-  const incoming = payload ? groups.normalizeKeyring(payload) : null;
-  if (!payload || payload.kind !== 'group-key' || !payload.groupId || !incoming) return true;
+  if (!payload) return true;
+  if (payload.kind === 'group-msg') {
+    void receiveGroupMessage(peerId, payload);
+    return true;
+  }
+  if (payload.kind === 'history-req') {
+    void answerHistoryRequest(peerId, payload);
+    return true;
+  }
+  if (payload.kind === 'history-res') {
+    void receiveHistoryBatch(peerId, payload);
+    return true;
+  }
+  const incoming = groups.normalizeKeyring(payload);
+  if (payload.kind !== 'group-key' || !payload.groupId || !incoming) return true;
   const known = knownGroups();
   const existing = known[payload.groupId];
   known[payload.groupId] = {
@@ -3026,8 +3041,12 @@ function handleGroupControl(peerId, text) {
   saveLocalGroups(known);
   renderGroupList();
   announce(`You were added to the group ${known[payload.groupId].name}.`);
+  // The person who added us holds the history; ask them for it.
+  if (groupRawEntries(payload.groupId).length === 0) {
+    void requestGroupHistory(payload.groupId, peerId);
+  }
   if (state.view === 'group' && state.currentGroup === payload.groupId) {
-    void refreshGroupHistory();
+    void loadGroupHistory(payload.groupId);
   }
   return true;
 }
@@ -3429,8 +3448,7 @@ async function sendGroupBlob({ kind, blob, mimeType, durationMs, name, size }) {
   };
   if (durationMs) descriptor.durationMs = durationMs;
   const envelope = await groups.sealGroupText(group.keyring, JSON.stringify(descriptor));
-  await api.postGroupMessage(groupId, envelope);
-  await refreshGroupHistory();
+  await publishGroupEnvelope(groupId, envelope);
   return true;
 }
 
@@ -3564,8 +3582,7 @@ async function voteInGroupPoll(pollId, choice) {
       group.keyring,
       JSON.stringify({ k: 'vote', pollId, choice }),
     );
-    await api.postGroupMessage(groupId, envelope);
-    await refreshGroupHistory();
+    await publishGroupEnvelope(groupId, envelope);
     announce('Vote sent to the group.');
   } catch (err) {
     announce(`Your vote was not sent: ${(err && err.message) || 'unknown error'}.`);
@@ -3581,8 +3598,7 @@ async function sendGroupPoll(question, options) {
     group.keyring,
     JSON.stringify({ k: 'poll', id, q: question, opts: options, multi: false }),
   );
-  await api.postGroupMessage(groupId, envelope);
-  await refreshGroupHistory();
+  await publishGroupEnvelope(groupId, envelope);
   return true;
 }
 
@@ -3635,7 +3651,7 @@ async function openGroupScreen(groupId) {
   refreshGroupComposerButton();
   renderGroupLog();
   announce(`Group ${group.name} open. ${count} members.`);
-  await refreshGroupHistory();
+  await loadGroupHistory(groupId);
   $('group-log')?.focus();
 }
 
@@ -3708,23 +3724,25 @@ function renderGroupLog() {
   }
 }
 
-/** Pulls the group's history and decrypts what this device has a key for. */
-async function refreshGroupHistory() {
-  const groupId = state.currentGroup;
-  const known = knownGroups();
-  const group = known[groupId];
-  if (!groupId || !group) return;
-  try {
-    const response = await api.groupMessages(groupId, 0);
-    const stored = (response && response.messages) || [];
-    const decrypted = [];
-    for (const message of stored) {
+/** The sealed entries this device holds for a group. */
+function groupRawEntries(groupId) {
+  let raw = state.groupRaw.get(groupId);
+  if (!raw) {
+    raw = state.session ? store.getGroupMessages(state.session.accountId, groupId) : [];
+    state.groupRaw.set(groupId, raw);
+  }
+  return raw;
+}
+
+/** Decrypts what this device holds and shows it. */
+async function rebuildGroupView(groupId) {
+  const group = knownGroups()[groupId];
+  const raw = groupRawEntries(groupId);
+  const decrypted = [];
+  if (group) {
+    for (const entry of raw) {
       try {
-        const text = await groups.openGroupText(
-          group.keyring,
-          message.iv,
-          message.ciphertext,
-        );
+        const text = await groups.openGroupText(group.keyring, entry.iv, entry.ciphertext);
         let mediaInfo = null;
         if (text.startsWith('{')) {
           try {
@@ -3734,21 +3752,165 @@ async function refreshGroupHistory() {
             /* an ordinary message that happens to start with a brace */
           }
         }
-        decrypted.push({ ...message, text: mediaInfo ? '' : text, media: mediaInfo });
+        decrypted.push({ ...entry, text: mediaInfo ? '' : text, media: mediaInfo });
       } catch {
-        // A message sealed with a key we do not hold: skip it rather than
-        // showing rubbish. This is what a member sees after a key rotation.
+        // Sealed with a key we do not hold: skip it rather than showing rubbish.
       }
     }
-    state.groupMessages.set(groupId, decrypted);
-    if (state.currentGroup === groupId) renderGroupLog();
-    if (state.view === 'group') {
-      const count = decrypted.length;
-      $('group-presence').textContent =
-        `${(group.members || []).length} members, ${count} message${count === 1 ? '' : 's'}`;
+  }
+  state.groupMessages.set(groupId, decrypted);
+  if (state.currentGroup === groupId) renderGroupLog();
+  if (state.view === 'group' && state.currentGroup === groupId && group) {
+    const count = decrypted.length;
+    $('group-presence').textContent =
+      `${(group.members || []).length} members, ${count} message${count === 1 ? '' : 's'}`;
+  }
+}
+
+/** Reads this device's copy of a group's history. The server keeps none. */
+async function loadGroupHistory(groupId) {
+  const group = knownGroups()[groupId];
+  if (!groupId || !group || !state.session) return;
+  state.groupRaw.set(groupId, store.getGroupMessages(state.session.accountId, groupId));
+  await rebuildGroupView(groupId);
+}
+
+/** Keeps one entry, once, in order, on this device. */
+function saveGroupEntry(groupId, entry) {
+  const raw = groupRawEntries(groupId);
+  if (raw.some((x) => x.id === entry.id)) return false;
+  raw.push(entry);
+  raw.sort((a, b) => a.createdAt - b.createdAt);
+  state.groupRaw.set(groupId, raw);
+  if (state.session) store.saveGroupMessages(state.session.accountId, groupId, raw);
+  return true;
+}
+
+/**
+ * Sends one sealed envelope to every other member and keeps a copy here.
+ * The server only relays it; no group message is stored there.
+ */
+async function publishGroupEnvelope(groupId, envelope) {
+  const group = knownGroups()[groupId];
+  if (!group) return false;
+  if (!messenger || messenger.state !== 'online') {
+    throw new Error('Not connected right now. A group message needs the connection.');
+  }
+  const entry = {
+    id: crypto.randomId(),
+    iv: envelope.iv,
+    ciphertext: envelope.ciphertext,
+    senderAccountId: state.session.accountId,
+    createdAt: Date.now(),
+  };
+  saveGroupEntry(groupId, entry);
+  await rebuildGroupView(groupId);
+  const others = (group.members || []).filter((id) => id !== state.session.accountId);
+  let delivered = 0;
+  for (const memberId of others) {
+    try {
+      await messenger.sendText(memberId, groups.messageControl({ ...entry, groupId }));
+      delivered += 1;
+    } catch {
+      // One member out of reach must not stop the others.
     }
-  } catch (err) {
-    announce(`The group history could not be loaded: ${(err && err.message) || 'unknown error'}.`);
+  }
+  if (others.length > 0 && delivered === 0) {
+    throw new Error('No one in the group could be reached, so the message stayed on this device.');
+  }
+  return true;
+}
+
+/** A member sent a group message: keep it and say so. */
+async function receiveGroupMessage(peerId, payload) {
+  const groupId = payload.groupId;
+  const group = knownGroups()[groupId];
+  if (!group || !payload.id || !payload.iv || !payload.ciphertext) return;
+  const added = saveGroupEntry(groupId, {
+    id: payload.id,
+    iv: payload.iv,
+    ciphertext: payload.ciphertext,
+    senderAccountId: payload.senderAccountId || peerId,
+    createdAt: Number(payload.createdAt) || Date.now(),
+  });
+  if (!added) return;
+  await rebuildGroupView(groupId);
+  announce(`New message in the group ${group.name}.`);
+}
+
+/** Asks one member for the history this device is missing. */
+async function requestGroupHistory(groupId, peerId) {
+  const raw = groupRawEntries(groupId);
+  const last = raw.length ? raw[raw.length - 1] : null;
+  try {
+    await messenger.sendText(
+      peerId,
+      groups.historyRequestControl({ groupId, after: last ? last.id : null }),
+    );
+  } catch {
+    // They are out of reach; another member may still answer.
+  }
+}
+
+/** Someone asked us for history: send the next batch of fifty. */
+async function answerHistoryRequest(peerId, payload) {
+  const groupId = payload.groupId;
+  if (!groupId || !state.session) return;
+  const raw = groupRawEntries(groupId);
+  if (raw.length === 0) return;
+  let start = 0;
+  if (payload.after) {
+    const index = raw.findIndex((x) => x.id === payload.after);
+    start = index >= 0 ? index + 1 : 0;
+  }
+  const batch = [];
+  let bytes = 0;
+  for (let i = start; i < raw.length && batch.length < 50; i += 1) {
+    const entry = raw[i];
+    const size = entry.ciphertext.length + entry.iv.length;
+    if (batch.length > 0 && bytes + size > 48000) break;
+    batch.push(entry);
+    bytes += size;
+  }
+  if (batch.length === 0) return;
+  const more = start + batch.length < raw.length;
+  try {
+    await messenger.sendText(
+      peerId,
+      groups.historyResponseControl({ groupId, messages: batch, more }),
+    );
+  } catch {
+    // The requester will ask someone else.
+  }
+}
+
+/** A batch of history arrived: keep it, and ask for the next one if there is more. */
+async function receiveHistoryBatch(peerId, payload) {
+  const groupId = payload.groupId;
+  const group = knownGroups()[groupId];
+  if (!group || !Array.isArray(payload.messages)) return;
+  for (const entry of payload.messages) {
+    if (!entry || !entry.id || !entry.iv || !entry.ciphertext) continue;
+    saveGroupEntry(groupId, {
+      id: entry.id,
+      iv: entry.iv,
+      ciphertext: entry.ciphertext,
+      senderAccountId: entry.senderAccountId || peerId,
+      createdAt: Number(entry.createdAt) || 0,
+    });
+  }
+  await rebuildGroupView(groupId);
+  if (payload.more) {
+    const raw = groupRawEntries(groupId);
+    const last = raw.length ? raw[raw.length - 1] : null;
+    try {
+      await messenger.sendText(
+        peerId,
+        groups.historyRequestControl({ groupId, after: last ? last.id : null }),
+      );
+    } catch {
+      // Whatever is left arrives another time.
+    }
   }
 }
 
@@ -3771,9 +3933,9 @@ async function sendGroupMessage() {
   $('btn-group-send').disabled = true;
   try {
     const sealed = await groups.sealGroupText(group.keyring, text);
-    await api.postGroupMessage(groupId, sealed);
+    await publishGroupEnvelope(groupId, sealed);
     composer.value = '';
-    await refreshGroupHistory();
+    renderGroupLog();
     announce('Sent to the group.');
   } catch (err) {
     // The server answers a removed member the same way it answers anyone asking
