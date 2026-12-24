@@ -14,6 +14,10 @@ const sounds = new Sounds('sounds/');
 
 const FIREBASE_VERSION = '11.0.2';
 const REDIRECT_PENDING_KEY = 'pchat.redirect.pending';
+// The Google account that signed in last, so the next visit can offer
+// "Continue as <name>" instead of a list of accounts.
+const LAST_GOOGLE_KEY = 'pchat.lastGoogleAccount';
+const GIS_SRC = 'https://accounts.google.com/gsi/client';
 
 const state = {
   device: null, // { accountId, deviceId, identity, signedPreKey, oneTimePreKeys }
@@ -162,6 +166,7 @@ function showView(name) {
   if (heading) heading.focus();
   if (name !== 'list') stopDirectoryRefresh();
   if (name === 'list') startDirectoryRefresh();
+  if (name === 'signin') showContinueButton();
 }
 
 // ------------------------------------------------------------------- sign in ---
@@ -175,6 +180,8 @@ function setSigninBusy(busy, message) {
   const devForm = $('form-dev');
   const dev = devForm ? devForm.querySelector('button[type="submit"]') : null;
   if (google) google.disabled = busy;
+  const cont = $('btn-continue');
+  if (cont) cont.disabled = busy;
   if (dev) dev.disabled = busy;
   if (message) announce(message);
 }
@@ -248,7 +255,125 @@ function authModuleUrl() {
   return `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-auth.js`;
 }
 
-async function signInWithGoogle() {
+function lastGoogleAccount() {
+  try {
+    const raw = localStorage.getItem(LAST_GOOGLE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && parsed.email ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function rememberGoogleAccount(user) {
+  if (!user || !user.email) return;
+  try {
+    localStorage.setItem(
+      LAST_GOOGLE_KEY,
+      JSON.stringify({ email: user.email, name: user.displayName || '' }),
+    );
+  } catch {
+    /* private mode: the button just will not appear next time */
+  }
+}
+
+/**
+ * The sign-in screen with one account already known: one button that says who
+ * it is, and a second way in for anyone else. Nothing about the security
+ * changes; the token still goes to the server and is verified there.
+ */
+function showContinueButton() {
+  const button = $('btn-continue');
+  const hint = $('continue-hint');
+  const google = $('btn-google');
+  if (!button || !hint || !google) return;
+  const known = lastGoogleAccount();
+  if (!known) {
+    button.hidden = true;
+    hint.hidden = true;
+    google.textContent = 'Sign in with Google';
+    return;
+  }
+  const label = known.name || known.email;
+  button.textContent = `Continue as ${label}`;
+  button.hidden = false;
+  button.setAttribute('aria-label', `Continue as ${label}, ${known.email}`);
+  hint.textContent = `Google account ${known.email}.`;
+  hint.hidden = false;
+  google.textContent = 'Use a different Google account';
+}
+
+/** Google Identity Services, loaded only on the sign-in screen. */
+async function loadGoogleIdentity() {
+  const clientId = (window.PCHAT_CONFIG && window.PCHAT_CONFIG.googleClientId) || '';
+  if (!clientId) return null;
+  if (window.google && window.google.accounts && window.google.accounts.id) {
+    return window.google.accounts.id;
+  }
+  await new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${GIS_SRC}"]`);
+    if (existing) {
+      existing.addEventListener('load', resolve, { once: true });
+      existing.addEventListener('error', reject, { once: true });
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = GIS_SRC;
+    script.async = true;
+    script.defer = true;
+    script.addEventListener('load', resolve, { once: true });
+    script.addEventListener('error', reject, { once: true });
+    document.head.append(script);
+  });
+  return window.google && window.google.accounts ? window.google.accounts.id : null;
+}
+
+async function signInWithGoogleCredential(credential) {
+  const { auth } = await loadFirebase();
+  const { GoogleAuthProvider, signInWithCredential } = await import(authModuleUrl());
+  const providerCredential = GoogleAuthProvider.credential(credential);
+  const result = await signInWithCredential(auth, providerCredential);
+  const user = result.user;
+  const idToken = await user.getIdToken();
+  rememberGoogleAccount(user);
+  await completeFirebaseLogin(user.uid, idToken, user.displayName || '');
+}
+
+/**
+ * One Tap: when the browser already has a Google account, Google can hand the
+ * app an ID token with no chooser at all. Every failure here is silent, because
+ * the two buttons below are always there to fall back on.
+ */
+async function startOneTap() {
+  const known = lastGoogleAccount();
+  if (!known || !firebaseConfigured()) return;
+  try {
+    const identity = await loadGoogleIdentity();
+    if (!identity) return;
+    const clientId = window.PCHAT_CONFIG.googleClientId;
+    identity.initialize({
+      client_id: clientId,
+      auto_select: true,
+      cancel_on_tap_outside: true,
+      use_fedcm_for_prompt: true,
+      login_hint: known.email,
+      callback: (response) => {
+        if (!response || !response.credential) return;
+        setSigninBusy(true, 'Signing in with Google');
+        void signInWithGoogleCredential(response.credential).catch((err) => {
+          setSigninBusy(false);
+          console.warn('One Tap sign-in did not complete', err);
+        });
+      },
+    });
+    identity.prompt();
+  } catch (err) {
+    console.warn('One Tap is not available here', err);
+  }
+}
+
+async function signInWithGoogle({ fresh = false } = {}) {
   clearAlert();
   if (!firebaseConfigured()) {
     showAlert('Firebase is not configured in config.js, so Google sign-in cannot start.');
@@ -259,7 +384,14 @@ async function signInWithGoogle() {
     const { auth } = await loadFirebase();
     const { GoogleAuthProvider, signInWithPopup, signInWithRedirect } = await import(authModuleUrl());
     const provider = new GoogleAuthProvider();
-    provider.setCustomParameters({ prompt: 'select_account' });
+    const known = lastGoogleAccount();
+    // With a known account, hand Google the address so it does not open a list
+    // of every account on the device. The other button asks for the list.
+    provider.setCustomParameters(
+      fresh || !known
+        ? { prompt: 'select_account' }
+        : { login_hint: known.email, prompt: 'select_account' },
+    );
 
     // Popup first, on every device including phones. Chrome on Android handles
     // it, and it keeps the user on the page: a redirect leaves the app, loses
@@ -269,6 +401,7 @@ async function signInWithGoogle() {
     const credential = await signInWithPopup(auth, provider);
     const user = credential.user;
     const idToken = await user.getIdToken();
+    rememberGoogleAccount(user);
     await completeFirebaseLogin(user.uid, idToken, user.displayName || '');
   } catch (err) {
     const code = (err && err.code) || '';
@@ -1124,7 +1257,11 @@ async function saveProfile() {
 // --------------------------------------------------------------------- boot ---
 
 function wireEvents() {
-  $('btn-google').addEventListener('click', () => void signInWithGoogle());
+  $('btn-google').addEventListener('click', () => void signInWithGoogle({ fresh: true }));
+  const continueButton = $('btn-continue');
+  if (continueButton) {
+    continueButton.addEventListener('click', () => void signInWithGoogle({ fresh: false }));
+  }
   // The local development login only exists in the DOM when the build asks for
   // it (see boot). Live builds have no such form at all.
   const devForm = $('form-dev');
@@ -1690,6 +1827,10 @@ async function boot() {
   if (configCheck.ok) {
     $('firebase-block').hidden = false;
     $('firebase-missing').hidden = true;
+    // One account already used this device: offer it by name, and let Google
+    // hand the app a token with no chooser at all when it can.
+    showContinueButton();
+    void startOneTap();
   } else {
     $('firebase-block').hidden = true;
     const note = $('firebase-missing');
