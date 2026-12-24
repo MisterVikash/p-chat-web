@@ -54,15 +54,32 @@
         <div class="topbar">
           <h1 id="home-title" tabindex="-1">Home</h1>
           <div class="topbar-actions">
+            <button id="btn-home-more" type="button" aria-expanded="false" aria-controls="home-more-panel">More options</button>
             <button id="btn-home-refresh" type="button">Refresh notifications</button>
           </div>
         </div>
 
         <p id="home-status" class="status" role="status" aria-live="polite"></p>
 
-        <h2 class="section-title">Notifications</h2>
-        <p id="home-empty" class="note" hidden>No notifications yet.</p>
-        <ul id="announcement-list" class="list notices" aria-label="Notifications from the app"></ul>
+        <p>
+          <button id="btn-home-notifications" type="button" aria-expanded="false" aria-controls="home-notifications">
+            Notifications
+          </button>
+        </p>
+
+        <div id="home-notifications" hidden>
+          <h2 class="section-title">Notifications</h2>
+          <p id="home-empty" class="note" hidden>No notifications yet.</p>
+          <ul id="announcement-list" class="list notices" aria-label="Notifications from the app"></ul>
+        </div>
+
+        <section id="home-more-panel" class="panel" hidden aria-labelledby="home-more-title">
+          <div class="panel-head">
+            <h2 id="home-more-title" class="panel-title">More options</h2>
+            <button id="btn-home-more-close" type="button">Close more options</button>
+          </div>
+          <p class="note">Admin controls and app settings will live here.</p>
+        </section>
 
         <p id="announce-open-wrap" hidden>
           <button id="btn-announce-open" type="button" aria-expanded="false" aria-controls="announce-compose">
@@ -287,7 +304,13 @@
           Deleting is permanent.
         </p>
 
-        <ul id="people-list" class="list notices" aria-label="Accounts on this server"></ul>
+        <h2 class="section-title">All users</h2>
+        <ul id="people-list" class="list notices" aria-label="All users on this server"></ul>
+
+        <h2 class="section-title">Blacklist: banned or reported</h2>
+        <p id="people-banned-empty" class="note" hidden>Nobody is banned or reported.</p>
+        <ul id="people-banned" class="list notices" aria-label="Banned users"></ul>
+        <ul id="people-reported" class="list notices" aria-label="Reported users"></ul>
       </section>
 
       <section id="view-profile" class="view" hidden aria-labelledby="profile-title">
@@ -608,6 +631,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-37"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-39"></script>
   </body>
 </html>
