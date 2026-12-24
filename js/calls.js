@@ -21,13 +21,15 @@ const RING_TIMEOUT_MS = 45000;
 const ICE_FAIL_GRACE_MS = 12000;
 const CONNECT_TIMEOUT_MS = 25000;
 
-/** Free STUN servers. Add a TURN entry here the day one is available. */
-const ICE_SERVERS = [
+/**
+ * What a call uses when the server cannot hand out relay credentials: STUN only,
+ * so the call connects whenever the two networks can reach each other. The TURN
+ * servers themselves come from GET /api/v1/turn/credentials, because a TURN
+ * credential in a public file would let anyone spend the relay quota.
+ */
+const FALLBACK_ICE_SERVERS = [
   { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
   { urls: ['stun:stun.cloudflare.com:3478'] },
-  // TURN slot, kept empty on purpose: with no TURN only direct connections
-  // work. Shape of an entry:
-  // { urls: ['turn:HOST:443?transport=tcp'], username: '...', credential: '...' }
 ];
 
 const FINGERPRINT_RE = /^a=fingerprint:\s*(\S+)\s+([0-9A-Fa-f:]{32,})/gm;
@@ -112,8 +114,9 @@ class Ringer {
  * fills it in and keeps the screen reader announcements honest.
  */
 export class CallSession {
-  constructor({ messenger, announce, showAlert, getAccountId, getPeerName, getPeerId }) {
+  constructor({ messenger, announce, showAlert, getAccountId, getPeerName, getPeerId, getIceServers }) {
     this.messenger = messenger;
+    this.getIceServers = getIceServers || null;
     this.announce = announce || (() => {});
     this.showAlert = showAlert || (() => {});
     this.getAccountId = getAccountId || (() => null);
@@ -298,8 +301,29 @@ export class CallSession {
    * front, so switching the camera on later is a replaceTrack and needs no
    * renegotiation (and no extra round trip over the message channel).
    */
-  createPeer({ precreate = false } = {}) {
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS, iceCandidatePoolSize: 2 });
+  /**
+   * Relay credentials for this call, straight from the server so the Metered key
+   * never reaches the browser. Falls back to STUN when the endpoint is missing,
+   * the session expired, or the relay is out of quota: a call that might connect
+   * directly is better than no call at all.
+   */
+  async resolveIceServers() {
+    if (!this.getIceServers) return FALLBACK_ICE_SERVERS;
+    try {
+      const servers = await this.getIceServers();
+      if (Array.isArray(servers) && servers.length > 0) {
+        return servers.concat(
+          FALLBACK_ICE_SERVERS.filter((entry) => String(entry.urls).includes('stun:')),
+        );
+      }
+    } catch {
+      /* fall through to STUN only */
+    }
+    return FALLBACK_ICE_SERVERS;
+  }
+
+  createPeer({ precreate = false, iceServers = FALLBACK_ICE_SERVERS } = {}) {
+    const pc = new RTCPeerConnection({ iceServers, iceCandidatePoolSize: 2 });
     this.pc = pc;
 
     // The caller lays down both m-lines itself so a later camera switch is only
@@ -400,8 +424,9 @@ export class CallSession {
     this.el('btn-call-end')?.focus();
 
     try {
+      const iceServers = await this.resolveIceServers();
       const stream = await this.localMedia({ video: this.video });
-      this.createPeer({ precreate: true });
+      this.createPeer({ precreate: true, iceServers });
       this.useLocalTracks(stream);
       const offer = await this.pc.createOffer();
       await this.pc.setLocalDescription(offer);
@@ -512,8 +537,9 @@ export class CallSession {
     this.announce('Answering. Connecting.');
 
     try {
+      const iceServers = await this.resolveIceServers();
       const stream = await this.localMedia({ video: this.video });
-      this.createPeer();
+      this.createPeer({ iceServers });
       await this.pc.setRemoteDescription({ type: 'offer', sdp: this.offerSdp });
       // Chrome builds transceivers from a remote offer as recvonly, so an answer
       // would carry our voice nowhere. The offer is sendrecv, so it is legal for

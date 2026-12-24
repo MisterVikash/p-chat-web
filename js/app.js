@@ -574,6 +574,11 @@ function startMessenger() {
     getAccountId: () => state.session && state.session.accountId,
     getPeerName: peerName,
     getPeerId: () => state.currentPeer,
+    // TURN credentials come from our own server, never from this file.
+    getIceServers: async () => {
+      const result = await api.request('/api/v1/turn/credentials');
+      return result && result.iceServers;
+    },
   });
   calls.attach();
   // Diagnostics hook: the call test harness (and a curious user with the console
