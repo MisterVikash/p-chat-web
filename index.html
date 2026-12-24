@@ -44,6 +44,7 @@
           <button id="tab-home" type="button" role="tab" aria-selected="true" aria-controls="view-home" tabindex="0">Home</button>
           <button id="tab-chats" type="button" role="tab" aria-selected="false" aria-controls="view-list" tabindex="-1">Chats</button>
           <button id="tab-groups" type="button" role="tab" aria-selected="false" aria-controls="view-groups" tabindex="-1">Groups</button>
+          <button id="tab-people" type="button" role="tab" aria-selected="false" aria-controls="view-people" tabindex="-1" hidden>People</button>
           <button id="tab-profile" type="button" role="tab" aria-selected="false" aria-controls="view-profile" tabindex="-1">Profile</button>
         </div>
       </nav>
@@ -268,6 +269,24 @@
       </section>
 
       <!-- --------------------------------------------------------- profile -->
+      <section id="view-people" class="view" hidden aria-labelledby="people-title">
+        <div class="topbar">
+          <h1 id="people-title" tabindex="-1">People</h1>
+          <div class="topbar-actions">
+            <button id="btn-people-refresh" type="button">Refresh the list</button>
+          </div>
+        </div>
+
+        <p id="people-status" class="status" role="status" aria-live="polite"></p>
+
+        <p class="note">
+          Banning keeps the account but stops it signing in, and you can remove the ban.
+          Deleting is permanent.
+        </p>
+
+        <ul id="people-list" class="list notices" aria-label="Accounts on this server"></ul>
+      </section>
+
       <section id="view-profile" class="view" hidden aria-labelledby="profile-title">
         <div class="topbar">
           <h1 id="profile-title" tabindex="-1">Profile</h1>
@@ -586,6 +605,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-33"></script>
+    <script type="module" src="js/app.js?v=2026-12-24-34"></script>
   </body>
 </html>

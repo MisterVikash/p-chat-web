@@ -757,3 +757,17 @@ button[aria-pressed='true'] {
 .poll-options button { width: 100%; text-align: left; min-height: 44px; }
 .poll-options button[aria-pressed='true'] { border: 2px solid currentColor; font-weight: 600; }
 .poll-summary { margin: 0; font-size: 0.8rem; color: var(--muted); }
+
+/* ---------------------------------------------------------------- people --- */
+.person {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  margin: 0 0 10px;
+  border: 1px solid var(--border, #333);
+  border-radius: 12px;
+}
+.person-name { margin: 0; font-weight: 600; }
+.person-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.person-actions button { min-height: 44px; }
