@@ -147,7 +147,7 @@ function tickGlyph(message) {
 
 // -------------------------------------------------------------------- views ---
 
-const VIEWS = ['signin', 'home', 'list', 'groups', 'group', 'people', 'profile', 'chat'];
+const VIEWS = ['signin', 'home', 'list', 'groups', 'group', 'people', 'profile', 'chat', 'join'];
 const VIEW_HEADINGS = {
   signin: 'signin-title',
   home: 'home-title',
@@ -157,6 +157,7 @@ const VIEW_HEADINGS = {
   people: 'people-title',
   profile: 'profile-title',
   chat: 'chat-title',
+  join: 'join-title',
 };
 
 function showView(name) {
@@ -166,12 +167,13 @@ function showView(name) {
     if (node) node.hidden = view !== name;
   }
   const tabs = $('tabs');
-  if (tabs) tabs.hidden = name === 'signin' || name === 'chat';
+  if (tabs) tabs.hidden = name === 'signin' || name === 'chat' || name === 'join';
   syncTabs(name);
   const heading = $(VIEW_HEADINGS[name] || 'list-title');
   if (heading) heading.focus();
   if (name !== 'list') stopDirectoryRefresh();
   if (name === 'list') startDirectoryRefresh();
+  if (name === 'groups') void loadPublicGroups();
   if (name === 'signin') showContinueButton();
 }
 
@@ -706,6 +708,8 @@ async function afterSignIn() {
   // it is the first tab in the order Vikash asked for.
   showView('home');
   void loadHome();
+  // An invite link opened before signing in is used the moment there is a session.
+  if (pendingJoinCode) void joinFromInvite();
   renderGroupList();
   refreshNotificationsSwitch();
   $('conn-status').textContent = 'Connecting…';
@@ -1672,6 +1676,24 @@ function wireEvents() {
   $('btn-group-rename-close').addEventListener('click', () => closeGroupRename());
   $('btn-group-report').addEventListener('click', () => reportCurrentGroup());
   $('btn-group-add-close').addEventListener('click', () => closeGroupAddPeople());
+  $('btn-group-invite')?.addEventListener('click', () => void openGroupInvite());
+  $('btn-group-invite-close')?.addEventListener('click', () => closeGroupInvite());
+  $('btn-group-invite-copy')?.addEventListener('click', () => void copyInviteLink());
+  $('btn-group-invite-new')?.addEventListener('click', () => void rotateInviteLink());
+  $('btn-group-requests')?.addEventListener('click', () => {
+    const panel = $('group-requests-panel');
+    if (!panel) return;
+    panel.hidden = false;
+    announce('Join requests open.');
+    void loadJoinRequests().then(() => $('group-requests-title')?.focus());
+  });
+  $('btn-group-requests-close')?.addEventListener('click', () => {
+    const panel = $('group-requests-panel');
+    if (panel) panel.hidden = true;
+    $('btn-group-requests')?.focus();
+    announce('Join requests closed.');
+  });
+  $('btn-join-group')?.addEventListener('click', () => void joinFromInvite());
   $('btn-group-add-submit').addEventListener('click', () => void submitAddPeople());
   $('btn-group-leave').addEventListener('click', () => leaveCurrentGroup());
 
@@ -2420,10 +2442,24 @@ async function boot() {
     }
   }
 
+  // An invite link has to show what it is for before anyone signs in.
+  const inviteCode = joinCodeFromHash();
+  if (inviteCode) {
+    void openJoinPage(inviteCode);
+    return;
+  }
   showView('signin');
 }
 
 void boot();
+
+// An invite link is a hash: /#join/<code>. It has to work before signing in,
+// because the page shows what the link is for first.
+if (joinCodeFromHash()) void openJoinPage(joinCodeFromHash());
+window.addEventListener('hashchange', () => {
+  const code = joinCodeFromHash();
+  if (code) void openJoinPage(code);
+});
 
 // ==========================================================================
 // Voice and video messages
@@ -3370,6 +3406,8 @@ function openGroupCreate() {
   $('btn-group-create').setAttribute('aria-expanded', 'true');
   $('group-name').value = '';
   $('group-create-status').textContent = '';
+  const privateChoice = document.querySelector('input[name="group-visibility"][value="private"]');
+  if (privateChoice) privateChoice.checked = true;
   renderMembersPicker();
   announce('Create a group. Type a name, then press the people who should be in it.');
   $('group-name').focus();
@@ -3407,7 +3445,9 @@ async function submitGroupCreate(event) {
   $('btn-group-create-submit').disabled = true;
   if (status) status.textContent = 'Creating the group.';
   try {
-    const created = await api.createGroup({ name, members });
+    const picked = document.querySelector('input[name="group-visibility"]:checked');
+    const visibility = picked && picked.value === 'public' ? 'public' : 'private';
+    const created = await api.createGroup({ name, members, visibility });
     const group = created.group;
     const keyring = groups.createKeyring();
     const known = knownGroups();
@@ -4089,6 +4129,358 @@ async function playGroupVoice(info, button) {
   }
 }
 
+// --------------------------------------------- public groups and invites ---
+
+function setPublicGroupsStatus(text) {
+  const node = $('public-groups-status');
+  if (node) node.textContent = text;
+}
+
+function renderPublicGroups(entries) {
+  const list = $('public-group-list');
+  const empty = $('public-groups-empty');
+  if (!list) return;
+  list.textContent = '';
+  if (empty) empty.hidden = entries.length > 0;
+  for (const entry of entries) {
+    const item = document.createElement('li');
+    item.className = 'notice';
+    const heading = document.createElement('p');
+    heading.className = 'notice-title';
+    heading.textContent = entry.name;
+    const meta = document.createElement('p');
+    meta.className = 'note';
+    const count = Number(entry.memberCount) || 0;
+    meta.textContent = `${count} ${count === 1 ? 'member' : 'members'}.`;
+    const button = document.createElement('button');
+    button.type = 'button';
+    if (entry.isMember) {
+      button.textContent = 'Open';
+      button.addEventListener('click', () => void openGroupScreen(entry.id));
+    } else if (entry.requestPending) {
+      button.textContent = 'Request sent';
+      button.disabled = true;
+    } else {
+      button.textContent = 'Ask to join';
+      button.addEventListener('click', () => void askToJoin(entry.id, button));
+    }
+    item.append(heading, meta, button);
+    list.append(item);
+  }
+}
+
+async function loadPublicGroups() {
+  if (!state.session) return;
+  setPublicGroupsStatus('Loading public groups.');
+  try {
+    const data = await api.listPublicGroups();
+    const groups = data.groups || [];
+    renderPublicGroups(groups);
+    setPublicGroupsStatus(
+      groups.length ? `${groups.length} public ${groups.length === 1 ? 'group' : 'groups'}.` : 'No public groups yet.',
+    );
+  } catch (err) {
+    renderPublicGroups([]);
+    setPublicGroupsStatus(`The public groups could not be loaded: ${(err && err.message) || 'unknown error'}.`);
+  }
+}
+
+async function askToJoin(groupId, button) {
+  if (button) button.disabled = true;
+  try {
+    await api.requestToJoin(groupId);
+    if (button) button.textContent = 'Request sent';
+    announce('Request sent. A group admin will accept or reject it.');
+    setPublicGroupsStatus('Request sent. A group admin will accept or reject it.');
+  } catch (err) {
+    if (button) button.disabled = false;
+    const text = `The request was not sent: ${(err && err.message) || 'unknown error'}.`;
+    setPublicGroupsStatus(text);
+    announce(text);
+  }
+}
+
+/** The link a person shares. It opens this app at the join page. */
+function inviteLinkFor(code) {
+  const base = `${location.origin}${location.pathname}`;
+  return `${base}#join/${code}`;
+}
+
+let inviteCodeForOpenGroup = '';
+
+async function openGroupInvite() {
+  const panel = $('group-invite-panel');
+  const groupId = state.currentGroup;
+  if (!panel || !groupId) return;
+  panel.hidden = false;
+  $('btn-group-invite')?.setAttribute('aria-expanded', 'true');
+  const status = $('group-invite-status');
+  if (status) status.textContent = 'Loading the link.';
+  try {
+    const data = await api.getGroup(groupId);
+    const group = data.group || {};
+    inviteCodeForOpenGroup = group.inviteCode || '';
+    const link = inviteCodeForOpenGroup ? inviteLinkFor(inviteCodeForOpenGroup) : '';
+    const field = $('group-invite-link');
+    if (field) field.value = link;
+    const what = $('group-invite-what');
+    if (what) {
+      what.textContent =
+        group.visibility === 'public'
+          ? 'This is a public group. Anyone with this link can ask to join, and you accept or reject each ask.'
+          : 'This is a private group. Anyone with this link is added straight away.';
+    }
+    if (status) status.textContent = '';
+    announce('Invite link open. The link is in the box below.');
+    $('group-invite-link')?.focus();
+    $('group-invite-link')?.select();
+  } catch (err) {
+    if (status) status.textContent = `The link could not be made: ${(err && err.message) || 'unknown error'}.`;
+  }
+}
+
+function closeGroupInvite() {
+  const panel = $('group-invite-panel');
+  if (!panel || panel.hidden) return;
+  panel.hidden = true;
+  $('btn-group-invite')?.setAttribute('aria-expanded', 'false');
+  $('btn-group-invite')?.focus();
+  announce('Invite link closed.');
+}
+
+async function copyInviteLink() {
+  const field = $('group-invite-link');
+  const status = $('group-invite-status');
+  const link = field ? field.value : '';
+  if (!link) return;
+  try {
+    await navigator.clipboard.writeText(link);
+    if (status) status.textContent = 'The link is copied.';
+    announce('The link is copied.');
+  } catch {
+    // Clipboard access can be refused; the box is selected, so the person can
+    // copy it with the keyboard instead.
+    field.focus();
+    field.select();
+    if (status) status.textContent = 'Copy the link from the box: it is selected.';
+    announce('Copy the link from the box. It is selected.');
+  }
+}
+
+async function rotateInviteLink() {
+  const groupId = state.currentGroup;
+  const status = $('group-invite-status');
+  if (!groupId) return;
+  try {
+    const data = await api.rotateInviteCode(groupId);
+    inviteCodeForOpenGroup = (data.group && data.group.inviteCode) || '';
+    const field = $('group-invite-link');
+    if (field) field.value = inviteLinkFor(inviteCodeForOpenGroup);
+    if (status) status.textContent = 'A new link is made. The old link no longer works.';
+    announce('A new link is made. The old link no longer works.');
+  } catch (err) {
+    if (status) status.textContent = `The new link was not made: ${(err && err.message) || 'unknown error'}.`;
+  }
+}
+
+// ------------------------------------------------------- join requests ---
+
+function renderJoinRequests(requests) {
+  const list = $('group-requests-list');
+  const empty = $('group-requests-empty');
+  if (!list) return;
+  list.textContent = '';
+  if (empty) empty.hidden = requests.length > 0;
+  for (const request of requests) {
+    const item = document.createElement('li');
+    item.className = 'notice';
+    const name = document.createElement('p');
+    name.className = 'notice-title';
+    name.textContent = request.name || 'Someone';
+    const approve = document.createElement('button');
+    approve.type = 'button';
+    approve.textContent = 'Accept';
+    const reject = document.createElement('button');
+    reject.type = 'button';
+    reject.textContent = 'Reject';
+    const answer = async (accept) => {
+      approve.disabled = true;
+      reject.disabled = true;
+      try {
+        await api.answerJoinRequest(state.currentGroup, request.accountId, accept);
+        const text = accept
+          ? `${request.name || 'That person'} is in the group.`
+          : `${request.name || 'That person'} was not added.`;
+        $('group-requests-status').textContent = text;
+        announce(text);
+        await loadJoinRequests();
+        if (accept) await refreshGroupAfterJoin();
+      } catch (err) {
+        approve.disabled = false;
+        reject.disabled = false;
+        const text = `Nothing changed: ${(err && err.message) || 'unknown error'}.`;
+        $('group-requests-status').textContent = text;
+        announce(text);
+      }
+    };
+    approve.addEventListener('click', () => void answer(true));
+    reject.addEventListener('click', () => void answer(false));
+    item.append(name, approve, reject);
+    list.append(item);
+  }
+}
+
+async function loadJoinRequests() {
+  const groupId = state.currentGroup;
+  if (!groupId) return;
+  try {
+    const data = await api.joinRequests(groupId);
+    const requests = data.requests || [];
+    renderJoinRequests(requests);
+    const button = $('btn-group-requests');
+    if (button) {
+      button.textContent = requests.length
+        ? `Join requests (${requests.length})`
+        : 'Join requests';
+    }
+    return requests;
+  } catch {
+    // A plain member gets nothing here; the entry stays hidden.
+    return [];
+  }
+}
+
+async function refreshGroupAfterJoin() {
+  try {
+    const data = await api.getGroup(state.currentGroup);
+    const group = data.group || {};
+    const known = knownGroups();
+    if (known[group.id]) {
+      known[group.id] = { ...known[group.id], members: group.members || [], visibility: group.visibility };
+      saveLocalGroups(known);
+      const count = (group.members || []).length;
+      $('group-presence').textContent = groupPresenceLine(group, count);
+    }
+  } catch {
+    /* the member list catches up on the next sync */
+  }
+}
+
+function groupPresenceLine(group, count) {
+  const members = `${count} ${count === 1 ? 'member' : 'members'}`;
+  if (!group || !group.visibility) return members;
+  return `${members} · ${group.visibility === 'public' ? 'Public group' : 'Private group'}`;
+}
+
+/** Fills in what only the server knows: visibility and whether I am an admin. */
+async function refreshGroupAdminBits(groupId) {
+  try {
+    const data = await api.getGroup(groupId);
+    const group = data.group || {};
+    const me = state.session && state.session.accountId;
+    const isAdmin = Array.isArray(group.admins) && group.admins.includes(me);
+    const count = (group.members || []).length;
+    const presence = $('group-presence');
+    if (presence && state.currentGroup === groupId) {
+      presence.textContent = groupPresenceLine(group, count);
+    }
+    const wrap = $('group-requests-wrap');
+    if (wrap) wrap.hidden = !isAdmin;
+    if (isAdmin && state.currentGroup === groupId) await loadJoinRequests();
+  } catch {
+    /* offline: the screen still works, it just says less */
+  }
+}
+
+// ------------------------------------------------------------ join page ---
+
+let pendingJoinCode = '';
+
+function joinCodeFromHash() {
+  const match = /^#join\/([A-Za-z0-9]+)$/.exec(location.hash || '');
+  return match ? match[1].toLowerCase() : '';
+}
+
+async function openJoinPage(code) {
+  pendingJoinCode = code || '';
+  showView('join');
+  const status = $('join-status');
+  const card = $('join-card');
+  const done = $('join-done');
+  if (done) done.hidden = true;
+  if (card) card.hidden = true;
+  if (status) status.textContent = 'Looking up this invite.';
+  try {
+    const data = await api.inviteInfo(code);
+    const invite = data.invite || {};
+    $('join-group-name').textContent = invite.name || 'A group';
+    $('join-invited-by').textContent = `${invite.invitedBy || 'Someone'} invited you. ${
+      invite.memberCount || 0
+    } ${invite.memberCount === 1 ? 'member' : 'members'}.`;
+    $('join-what-happens').textContent =
+      invite.visibility === 'public'
+        ? 'This is a public group. Press Join and the group admin will accept or reject your request.'
+        : 'This is a private group. Press Join and you are added straight away.';
+    if (card) card.hidden = false;
+    if (status) status.textContent = '';
+    announce(`Invite to ${invite.name || 'a group'} from ${invite.invitedBy || 'someone'}.`);
+    $('join-title').focus();
+  } catch (err) {
+    if (status) {
+      status.textContent =
+        (err && err.status === 404)
+          ? 'This invite link is not valid any more. Ask for a new one.'
+          : `The invite could not be read: ${(err && err.message) || 'unknown error'}.`;
+    }
+  }
+}
+
+async function joinFromInvite() {
+  if (!pendingJoinCode) return;
+  if (!state.session) {
+    announce('Sign in first, then the invite is used.');
+    showView('signin');
+    return;
+  }
+  const button = $('btn-join-group');
+  if (button) button.disabled = true;
+  try {
+    const data = await api.joinByInvite(pendingJoinCode);
+    const group = data.group || {};
+    const known = knownGroups();
+    if (!known[group.id]) {
+      known[group.id] = {
+        name: group.name,
+        members: group.members || [],
+        createdBy: group.createdBy,
+        visibility: group.visibility,
+        keyring: groups.createKeyring(),
+        updatedAt: Date.now(),
+      };
+      saveLocalGroups(known);
+      renderGroupList();
+    }
+    const text = data.pending
+      ? `Your request to join ${group.name || 'the group'} is sent. A group admin will accept or reject it.`
+      : `You are in ${group.name || 'the group'}.`;
+    const done = $('join-done');
+    if (done) {
+      done.textContent = text;
+      done.hidden = false;
+    }
+    $('join-card').hidden = true;
+    announce(text);
+    pendingJoinCode = '';
+  } catch (err) {
+    const status = $('join-status');
+    const text = `You were not added: ${(err && err.message) || 'unknown error'}.`;
+    if (status) status.textContent = text;
+    announce(text);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
 async function openGroupScreen(groupId) {
   const known = knownGroups();
   const group = known[groupId];
@@ -4099,11 +4491,17 @@ async function openGroupScreen(groupId) {
   state.currentGroup = groupId;
   $('group-title').textContent = group.name || 'Group';
   const count = (group.members || []).length;
-  $('group-presence').textContent = `${count} ${count === 1 ? 'member' : 'members'}`;
+  $('group-presence').textContent = groupPresenceLine(group, count);
   $('group-menu').hidden = true;
   $('group-member-list').hidden = true;
   $('group-add-panel').hidden = true;
   $('group-rename-panel').hidden = true;
+  const invitePanel = $('group-invite-panel');
+  if (invitePanel) invitePanel.hidden = true;
+  const requestsPanel = $('group-requests-panel');
+  if (requestsPanel) requestsPanel.hidden = true;
+  const requestsWrap = $('group-requests-wrap');
+  if (requestsWrap) requestsWrap.hidden = true;
   showView('group');
   refreshGroupComposerButton();
   renderGroupLog();
@@ -4119,6 +4517,7 @@ async function openGroupScreen(groupId) {
     }
   }
   announce(`Group ${group.name} open. ${count} members.`);
+  void refreshGroupAdminBits(groupId);
   await loadGroupHistory(groupId);
   $('group-log')?.focus();
 }

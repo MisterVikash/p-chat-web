@@ -120,8 +120,46 @@ export class Api {
     return this.request('/api/v1/groups');
   }
 
-  createGroup({ name, members }) {
-    return this.request('/api/v1/groups', { method: 'POST', body: { name, members } });
+  createGroup({ name, members, visibility }) {
+    return this.request('/api/v1/groups', {
+      method: 'POST',
+      body: { name, members, visibility: visibility || 'private' },
+    });
+  }
+
+  /** Public groups anyone may ask to join. */
+  listPublicGroups() {
+    return this.request('/api/v1/groups/public');
+  }
+
+  requestToJoin(groupId) {
+    return this.request(`/api/v1/groups/${groupId}/join-request`, { method: 'POST' });
+  }
+
+  joinRequests(groupId) {
+    return this.request(`/api/v1/groups/${groupId}/join-requests`);
+  }
+
+  answerJoinRequest(groupId, accountId, accept) {
+    return this.request(
+      `/api/v1/groups/${groupId}/join-requests/${accountId}/${accept ? 'approve' : 'reject'}`,
+      { method: 'POST' },
+    );
+  }
+
+  /** What an invite link is for. Works without signing in: the code is the secret. */
+  inviteInfo(code) {
+    return this.request(`/api/v1/groups/invite/${encodeURIComponent(code)}`, { auth: false });
+  }
+
+  joinByInvite(code) {
+    return this.request(`/api/v1/groups/invite/${encodeURIComponent(code)}/join`, {
+      method: 'POST',
+    });
+  }
+
+  rotateInviteCode(groupId) {
+    return this.request(`/api/v1/groups/${groupId}/invite-code`, { method: 'POST' });
   }
 
   getGroup(groupId) {
