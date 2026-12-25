@@ -599,27 +599,98 @@
         tabindex="-1"
         hidden
       >
-        <h2 id="call-title" class="panel-title">Call</h2>
-        <p id="call-status" class="status" role="status" aria-live="polite"></p>
-        <p id="call-peer" class="call-peer"></p>
-        <p id="call-duration" class="hint" aria-hidden="true"></p>
-
-        <div id="call-incoming" class="row" hidden>
-          <button id="btn-call-answer" type="button" class="primary">Answer</button>
-          <button id="btn-call-decline" type="button">Decline</button>
+        <!-- Who is on the line, in one block: picture, name, state, duration.
+             Every control below carries an icon AND a word, because an icon
+             alone says nothing to a screen reader and little to a stranger. -->
+        <div class="call-head">
+          <div id="call-avatar" class="call-avatar" aria-hidden="true">?</div>
+          <div class="call-who">
+            <h2 id="call-title" class="panel-title call-name">Call</h2>
+            <p id="call-peer" class="call-peer"></p>
+            <p id="call-status" class="status" role="status" aria-live="polite"></p>
+            <p id="call-duration" class="call-duration"></p>
+          </div>
         </div>
 
-        <div id="call-active" class="row" hidden>
-          <button id="btn-call-mute" type="button" aria-pressed="false">Mute</button>
-          <button id="btn-call-camera" type="button" aria-pressed="false">Camera</button>
-          <button id="btn-call-speaker" type="button">Speaker</button>
-          <button id="btn-call-volume-down" type="button">Volume down</button>
-          <button id="btn-call-volume-up" type="button">Volume up</button>
-          <button id="btn-call-time" type="button">How long?</button>
-          <button id="btn-call-end" type="button" class="danger">End call</button>
+        <div id="call-incoming" class="call-actions" hidden>
+          <button id="btn-call-answer" type="button" class="primary call-btn" aria-label="Answer the call">
+            <svg class="call-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M6.6 3.5 9 3l1.6 4.2-2 1.4a12 12 0 0 0 6.8 6.8l1.4-2L21 15l-.5 2.4a2 2 0 0 1-2.2 1.6C10.9 18 6 13.1 5 5.7a2 2 0 0 1 1.6-2.2Z" />
+            </svg>
+            <span class="call-label">Answer</span>
+          </button>
+          <button id="btn-call-decline" type="button" class="call-btn call-btn-danger" aria-label="Decline the call">
+            <svg class="call-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M3.5 13.5c4.7-4 12.3-4 17 0l-1.6 2.6-3.4-1.6v-2a9.6 9.6 0 0 0-7 0v2L5.1 16Z" />
+            </svg>
+            <span class="call-label">Decline</span>
+          </button>
+        </div>
+
+        <div id="call-active" class="call-actions" hidden>
+          <button id="btn-call-mute" type="button" class="call-btn" aria-pressed="false" aria-label="Mute the microphone">
+            <svg class="call-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3Z" />
+              <path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6" />
+            </svg>
+            <span id="call-mute-label" class="call-label">Mute</span>
+          </button>
+          <button id="btn-call-speaker" type="button" class="call-btn" aria-label="Speaker or earpiece">
+            <svg class="call-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M4 9h4l5-4v14l-5-4H4Z" />
+              <path d="M17 8.5a5 5 0 0 1 0 7M19.5 6a8.5 8.5 0 0 1 0 12" />
+            </svg>
+            <span class="call-label">Speaker</span>
+          </button>
+          <button id="btn-call-camera" type="button" class="call-btn" aria-pressed="false" aria-label="Turn the camera on">
+            <svg class="call-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <rect x="3" y="6" width="12" height="12" rx="2" />
+              <path d="M15 10.5 21 7v10l-6-3.5Z" />
+            </svg>
+            <span id="call-camera-label" class="call-label">Camera</span>
+          </button>
+          <button id="btn-call-switch-camera" type="button" class="call-btn" aria-label="Switch to the other camera">
+            <svg class="call-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M4 8h11l-2.5-2.5M20 16H9l2.5 2.5" />
+              <circle cx="12" cy="12" r="3.2" />
+            </svg>
+            <span class="call-label">Switch camera</span>
+          </button>
+          <button id="btn-call-volume-down" type="button" class="call-btn" aria-label="Quieter">
+            <svg class="call-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M4 9h4l5-4v14l-5-4H4Z" />
+              <path d="M17 10v4" />
+            </svg>
+            <span class="call-label">Quieter</span>
+          </button>
+          <button id="btn-call-volume-up" type="button" class="call-btn" aria-label="Louder">
+            <svg class="call-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M4 9h4l5-4v14l-5-4H4Z" />
+              <path d="M17 8v8M14 10v4M20 10v4" />
+            </svg>
+            <span class="call-label">Louder</span>
+          </button>
+          <button id="btn-call-time" type="button" class="call-btn" aria-label="How long have we been talking">
+            <svg class="call-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <circle cx="12" cy="12" r="8" />
+              <path d="M12 8v4l3 2" />
+            </svg>
+            <span class="call-label">How long?</span>
+          </button>
+          <button id="btn-call-end" type="button" class="call-btn call-btn-danger" aria-label="End the call">
+            <svg class="call-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M3.5 13.5c4.7-4 12.3-4 17 0l-1.6 2.6-3.4-1.6v-2a9.6 9.6 0 0 0-7 0v2L5.1 16Z" />
+            </svg>
+            <span class="call-label">End call</span>
+          </button>
         </div>
 
         <audio id="call-remote-audio" autoplay playsinline aria-label="Call audio"></audio>
+        <!-- Browsers can refuse to start audio that no gesture asked for. When
+             that happens this button appears, takes focus, and is the one thing
+             to press. It is a real button, so Enter and Space work, and it goes
+             away once the sound is running. -->
+        <button id="btn-call-audio-unblock" type="button" hidden>Start the call audio</button>
         <video id="call-remote-video" autoplay playsinline hidden aria-label="The other person's video"></video>
 
         <p class="hint">
@@ -718,6 +789,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-25-43"></script>
+    <script type="module" src="js/app.js?v=2026-12-25-44"></script>
   </body>
 </html>

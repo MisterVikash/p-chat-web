@@ -479,9 +479,110 @@ input[type="checkbox"] {
   outline-offset: 2px;
 }
 
-.call-peer {
-  margin: 0.25rem 0;
+.call-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+/* A face-shaped placeholder with initials: sighted users get a person, not a
+   bare line of text, and it is hidden from a screen reader on purpose. */
+.call-avatar {
+  flex: 0 0 auto;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: #2a3140;
+  color: #e8eefc;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.25rem;
   font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.call-who {
+  min-width: 0;
+}
+
+.call-name {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.call-peer {
+  margin: 0.1rem 0;
+  font-weight: 700;
+}
+
+.call-duration {
+  margin: 0.1rem 0 0;
+  color: var(--muted, #a8b0bd);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Every call control is a big target with a picture and a word. 56px tall, so
+   a thumb finds it and a shaky hand still lands on it. */
+.call-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.call-btn {
+  min-width: 92px;
+  min-height: 56px;
+  padding: 0.45rem 0.7rem;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  text-align: center;
+}
+
+.call-btn .call-label {
+  font-size: 0.8rem;
+  line-height: 1.1;
+}
+
+.call-icon {
+  width: 26px;
+  height: 26px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Pressed means "this is on": mute, or the camera. The colour is a second
+   signal, never the only one - the label and aria-pressed say it too. */
+.call-btn[aria-pressed='true'] {
+  background: #b3261e;
+  border-color: #b3261e;
+  color: #ffffff;
+}
+
+.call-btn-danger {
+  border-color: #b3261e;
+}
+
+.call-btn-danger .call-icon {
+  stroke: #ff8a80;
+}
+
+@media (max-width: 520px) {
+  .call-btn {
+    flex: 1 1 44%;
+    min-width: 44%;
+  }
+  .call-avatar {
+    width: 48px;
+    height: 48px;
+  }
 }
 
 .call-panel .row {
