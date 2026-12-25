@@ -204,6 +204,16 @@ export class Messenger {
       case 'ENVELOPE_DELIVERY':
         void this.handleIncoming(frame);
         break;
+      case 'MESSAGE_EXPIRED': {
+        // Nobody collected a message the server was holding, and it has now
+        // been dropped. Say so instead of promising it will still arrive.
+        const baseId = this.envelopeIndex.get(frame.messageId) || this.findBaseId(frame.messageId);
+        if (baseId) {
+          this.outbox.delete(baseId);
+          this.handlers.onSent?.(baseId, 'expired');
+        }
+        break;
+      }
       case 'ERROR':
         this.handlers.onError?.(frame);
         break;
@@ -316,8 +326,13 @@ export class Messenger {
     if (effective === 'delivered_to_online' || effective === 'partial_delivery') {
       item.acked = true;
       this.handlers.onSent?.(baseId, 'sent');
+    } else if (effective === 'queued_for_delivery') {
+      // The server is holding the envelope now, so this device stops retrying.
+      // It arrives the moment the other person opens the app.
+      item.acked = true;
+      this.handlers.onSent?.(baseId, 'queued');
     } else if (effective === 'recipient_offline') {
-      // Keep it queued: the peer has no open socket right now.
+      // Keep it queued here: the server could not take it, so retry ourselves.
       this.handlers.onSent?.(baseId, 'waiting');
     } else if (status === 'rejected') {
       item.failed = true;

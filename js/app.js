@@ -133,6 +133,10 @@ function stateWord(message) {
       return 'sent';
     case 'waiting':
       return 'waiting for the other person to come online';
+    case 'queued':
+      return 'delivered to the server, will arrive when they open the app';
+    case 'expired':
+      return 'not delivered, it expired before they opened the app';
     case 'delivered':
       return 'delivered';
     case 'read':
@@ -147,7 +151,7 @@ function stateWord(message) {
 function tickGlyph(message) {
   if (message.state === 'read') return '✓✓';
   if (message.state === 'delivered') return '✓✓';
-  if (message.state === 'sent' || message.state === 'waiting') return '✓';
+  if (message.state === 'sent' || message.state === 'waiting' || message.state === 'queued') return '✓';
   if (message.state === 'failed') return '!';
   return '…';
 }
