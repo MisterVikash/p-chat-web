@@ -560,6 +560,15 @@ input[type="checkbox"] {
 
 /* Pressed means "this is on": mute, or the camera. The colour is a second
    signal, never the only one - the label and aria-pressed say it too. */
+/* Breathing room above the help line, and a lighter weight: it explains the
+   keyboard, it is not another control. */
+.call-panel .call-help {
+  margin-top: 1rem;
+  color: var(--muted, #a8b0bd);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
 .call-btn[aria-pressed='true'] {
   background: #b3261e;
   border-color: #b3261e;
