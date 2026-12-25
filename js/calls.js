@@ -160,6 +160,8 @@ export class CallSession {
     this.el('btn-call-audio')?.addEventListener('click', () => this.startCall({ video: false }));
     this.el('btn-call-video-start')?.addEventListener('click', () => this.startCall({ video: true }));
     this.el('btn-call-answer')?.addEventListener('click', () => this.answer());
+    this.el('btn-call-audio-unblock')?.addEventListener('click', () => this.unblockAudio());
+    this.el('btn-call-switch-camera')?.addEventListener('click', () => void this.switchCamera());
     this.el('btn-call-decline')?.addEventListener('click', () => this.decline());
     this.el('btn-call-end')?.addEventListener('click', () => this.end('hangup', true));
     this.el('btn-call-mute')?.addEventListener('click', () => this.toggleMute());
@@ -183,6 +185,20 @@ export class CallSession {
   setStatus(text) {
     const status = this.el('call-status');
     if (status) status.textContent = text;
+  }
+
+  /** Initials in the round placeholder, so the screen shows a person, not a line. */
+  setAvatar(name) {
+    const node = this.el('call-avatar');
+    if (!node) return;
+    const words = String(name || '')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const initials = words.length
+      ? words.slice(0, 2).map((word) => word[0]).join('').toUpperCase()
+      : '?';
+    node.textContent = initials;
   }
 
   showPanel(visible) {
@@ -347,9 +363,10 @@ export class CallSession {
       if (audio) {
         audio.srcObject = this.remoteStream;
         audio.volume = this.volume;
-        audio.play().catch(() => {
-          this.announce('The browser blocked the call audio. Tap the screen to start listening.');
-        });
+        const started = audio.play();
+        if (started && typeof started.catch === 'function') {
+          started.catch(() => this.audioHeld());
+        }
       }
       const video = this.el('call-remote-video');
       if (video) {
@@ -392,7 +409,83 @@ export class CallSession {
 
   // ------------------------------------------------------------- out / in ---
 
+  /**
+   * Wakes the audio element up inside the user's own click. A browser only
+   * lets sound start from a gesture, so doing it here, before any await, is
+   * what keeps the call audible without a second press later.
+   */
+  primeAudio() {
+    const audio = this.el('call-remote-audio');
+    if (audio) {
+      audio.muted = false;
+      try {
+        const played = audio.play();
+        if (played && typeof played.catch === 'function') played.catch(() => {});
+      } catch {
+        /* the button below covers it */
+      }
+    }
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (Ctx) {
+        this.audioContext = this.audioContext || new Ctx();
+        if (this.audioContext.state === 'suspended') void this.audioContext.resume();
+      }
+    } catch {
+      /* an audio context is a bonus, never a requirement */
+    }
+  }
+
+  /**
+   * The browser held the audio back. There is exactly one useful thing to do,
+   * so say it once, put the button that does it in front of the person, and
+   * stop talking about the screen.
+   */
+  audioHeld() {
+    const button = this.el('btn-call-audio-unblock');
+    if (button) {
+      button.hidden = false;
+      button.focus();
+    }
+    this.setStatus('The call audio is waiting for you. Press Start the call audio.');
+    this.announce(
+      'The call audio is waiting. A button called Start the call audio is ready. Press it.',
+    );
+  }
+
+  /** Tries the audio again, from the button's own click. */
+  unblockAudio() {
+    const audio = this.el('call-remote-audio');
+    const button = this.el('btn-call-audio-unblock');
+    const done = () => {
+      if (button) button.hidden = true;
+      this.setStatus('Call audio is on.');
+      this.announce('Call audio is on.');
+      this.el('btn-call-mute')?.focus();
+    };
+    if (!audio) {
+      done();
+      return;
+    }
+    audio.muted = false;
+    try {
+      const played = audio.play();
+      if (played && typeof played.then === 'function') {
+        played.then(done).catch(() => {
+          if (button) button.focus();
+          this.setStatus('The browser still will not start the audio. Check the volume, then press again.');
+          this.announce('The browser still will not start the audio. Press the button again.');
+        });
+        return;
+      }
+    } catch {
+      /* fall through to the message below */
+    }
+    done();
+  }
+
   async startCall({ video = false } = {}) {
+    this.primeAudio();
     const peerId = this.getPeerId();
     if (!peerId) {
       this.announce('Open a chat first, then start the call.');
@@ -497,6 +590,7 @@ export class CallSession {
     this.showPanel(true);
     this.setStatus(`Incoming ${this.video ? 'video ' : ''}call from ${name}`);
     this.el('call-peer').textContent = name;
+    this.setAvatar(name);
     this.el('call-incoming').hidden = false;
     this.el('call-active').hidden = true;
     this.el('call-remote-video').hidden = true;
@@ -525,6 +619,7 @@ export class CallSession {
 
   async answer() {
     if (this.state !== 'incoming') return;
+    this.primeAudio();
     this.setState('connecting');
     this.ringer.stop();
     if (this.ringTimer) clearTimeout(this.ringTimer);
@@ -664,7 +759,51 @@ export class CallSession {
     for (const track of this.localStream.getAudioTracks()) track.enabled = !this.muted;
     const button = this.el('btn-call-mute');
     if (button) button.setAttribute('aria-pressed', String(this.muted));
-    this.announce(this.muted ? 'Mute on. Your voice is not going out.' : 'Mute off. Your voice is going out.');
+    const label = this.el('call-mute-label');
+    if (label) label.textContent = this.muted ? 'Muted' : 'Mute';
+    button?.setAttribute(
+      'aria-label',
+      this.muted ? 'Unmute the microphone' : 'Mute the microphone',
+    );
+    this.announce(this.muted ? 'Muted. Your voice is not going out.' : 'Unmuted. Your voice is going out.');
+  }
+
+  /**
+   * Front to back camera, without dropping the call. Only meaningful on a phone
+   * with two cameras; everywhere else the browser simply returns the same one.
+   */
+  async switchCamera() {
+    if (this.state !== 'active' && this.state !== 'connecting') return;
+    if (!this.cameraOn) {
+      this.announce('The camera is off. Turn it on first.');
+      return;
+    }
+    const sender = this.pc?.getTransceivers().find((t) => t.receiver.track.kind === 'video')?.sender;
+    if (!sender) return;
+    this.facing = this.facing === 'environment' ? 'user' : 'environment';
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: this.facing,
+          width: { ideal: 640 },
+          height: { ideal: 360 },
+          frameRate: { ideal: 15, max: 20 },
+        },
+      });
+      const track = stream.getVideoTracks()[0];
+      if (!track) return;
+      for (const old of this.localStream?.getVideoTracks() || []) {
+        old.stop();
+        this.localStream.removeTrack(old);
+      }
+      this.localStream?.addTrack(track);
+      await sender.replaceTrack(track);
+      this.announce(
+        this.facing === 'environment' ? 'Using the back camera.' : 'Using the front camera.',
+      );
+    } catch {
+      this.announce('The other camera is not available on this device.');
+    }
   }
 
   async toggleCamera() {
@@ -682,11 +821,14 @@ export class CallSession {
       this.video = false;
       this.el('call-remote-video').hidden = true;
       this.el('btn-call-camera')?.setAttribute('aria-pressed', 'false');
+      this.el('btn-call-camera')?.setAttribute('aria-label', 'Turn the camera on');
+      const offLabel = this.el('call-camera-label');
+      if (offLabel) offLabel.textContent = 'Camera';
       this.announce('Camera off. Only your voice is going out.');
       return;
     }
 
-    this.announce('Camera on kar rahe hain. Video lagbhag 8 MB per minute data lega.');
+    this.announce('Turning the camera on. Video uses about 8 MB a minute of data.');
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 15, max: 20 } },
@@ -697,6 +839,9 @@ export class CallSession {
       this.cameraOn = true;
       this.video = true;
       this.el('btn-call-camera')?.setAttribute('aria-pressed', 'true');
+      this.el('btn-call-camera')?.setAttribute('aria-label', 'Turn the camera off');
+      const onLabel = this.el('call-camera-label');
+      if (onLabel) onLabel.textContent = 'Camera on';
       this.setStatus('Video call in progress');
       this.announce('Camera on. Video is going out.');
     } catch (err) {
@@ -829,6 +974,9 @@ export class CallSession {
   reset() {
     if (this.state !== 'idle') this.finish('reset');
     this.peerId = null;
+    // A finished call must not leave the "start the audio" button behind.
+    const unblock = this.el('btn-call-audio-unblock');
+    if (unblock) unblock.hidden = true;
   }
 
   setState(next) {
