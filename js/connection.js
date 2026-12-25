@@ -278,7 +278,14 @@ export class Messenger {
       envelopeIds: payloads.map((item) => item.messageId),
     };
 
-    this.outbox.set(baseId, { peerId, payloads, attempts: 0 });
+    this.outbox.set(baseId, {
+      peerId,
+      payloads,
+      attempts: 0,
+      // Call control says "keep this for a minute at most": a ring that starts
+      // hours later is worse than no ring at all.
+      ttlSeconds: extra.ttlSeconds,
+    });
     payloads.forEach((item) => this.envelopeIndex.set(item.messageId, baseId));
     this.flushOutbox();
     return message;
@@ -298,6 +305,7 @@ export class Messenger {
           recipientAccountId: entry.peerId,
           targetDeviceId: item.deviceId,
           ciphertextPayload: item.payload,
+          ...(entry.ttlSeconds ? { ttlSeconds: entry.ttlSeconds } : {}),
           ivOrNonce: item.iv,
           ref,
         });

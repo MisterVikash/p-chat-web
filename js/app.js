@@ -742,7 +742,13 @@ function startMessenger() {
       onReceipt: (baseId, status) => updateOutgoing(baseId, status === 'read' ? 'read' : 'delivered'),
       onError: (frame) => {
         if (frame.code === 'RATE_LIMIT_EXCEEDED') {
-          announce('Too many actions at once. Slowing down.');
+          const waitMs = Number(frame.details?.retryAfterMs ?? 0);
+          const wait = waitMs > 0 ? Math.max(1, Math.ceil(waitMs / 1000)) : 0;
+          announce(
+            wait > 0
+              ? `Too many actions at once. Try again in ${wait} second${wait === 1 ? '' : 's'}.`
+              : 'Too many actions at once. Slowing down.',
+          );
           return;
         }
         announce(`Server said: ${frame.message || frame.code}`);

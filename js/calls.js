@@ -18,6 +18,13 @@
 export const CONTROL_PREFIX = 'PCHATCALL/1 ';
 
 const RING_TIMEOUT_MS = 45000;
+// Candidates are gathered this long before going out as one frame, so a call
+// setup costs a handful of messages instead of dozens.
+const ICE_BATCH_MS = 300;
+// How long the server may hold a call control message for an offline person.
+const CONTROL_TTL_SECONDS = 60;
+// An invite older than this is not worth ringing for: the caller has given up.
+const STALE_INVITE_MS = 90000;
 const ICE_FAIL_GRACE_MS = 12000;
 const CONNECT_TIMEOUT_MS = 25000;
 
@@ -173,6 +180,8 @@ export class CallSession {
     this.localStream = null;
     this.remoteStream = null;
     this.pendingCandidates = [];
+    this.iceBatch = [];
+    this.iceBatchTimer = null;
     this.remoteFingerprint = null;
     this.muted = false;
     this.cameraOn = false;
@@ -268,9 +277,13 @@ export class CallSession {
       this.announce('Not connected. The call cannot start.');
       return false;
     }
-    const body = JSON.stringify({ pchatCall: 1, type, callId, ...payload });
+    const body = JSON.stringify({ pchatCall: 1, type, callId, sentAt: Date.now(), ...payload });
     try {
-      await this.messenger.sendText(peerId, CONTROL_PREFIX + body);
+      // Call control must not wait days in the server's queue: invite, answer
+      // and ice are worth a minute at most.
+      await this.messenger.sendText(peerId, CONTROL_PREFIX + body, {
+        ttlSeconds: CONTROL_TTL_SECONDS,
+      });
       return true;
     } catch (err) {
       this.announce(`Call message could not be sent: ${err.message}`);
@@ -301,8 +314,17 @@ export class CallSession {
 
   async onControl(peerId, frame) {
     switch (frame.type) {
-      case 'invite':
+      case 'invite': {
+        // A queued invite can arrive long after the caller gave up. Ringing
+        // then is worse than nothing, so it is dropped and declined quietly.
+        const age = typeof frame.sentAt === 'number' ? Date.now() - frame.sentAt : 0;
+        if (age > STALE_INVITE_MS) {
+          this.announce('A call invite arrived too late, so it was ignored.');
+          void this.sendControlTo(peerId, frame.callId, 'decline', { reason: 'expired' });
+          return;
+        }
         return this.onInvite(peerId, frame);
+      }
       case 'answer':
         return this.onAnswer(peerId, frame);
       case 'ice':
@@ -327,17 +349,40 @@ export class CallSession {
     }
   }
 
+  /**
+   * Candidates can arrive one by one (older clients) or as a batch (Android
+   * sends a `candidates` array, and so do we now). Both shapes are accepted:
+   * dropping the array would mean hearing only the first candidate of each
+   * batch and taking much longer to connect, or not connecting at all.
+   */
   async onRemoteCandidate(frame) {
-    if (this.callId !== frame.callId || !frame.candidate) return;
+    if (this.callId !== frame.callId) return;
+    const batch = Array.isArray(frame.candidates)
+      ? frame.candidates.filter(Boolean)
+      : frame.candidate
+        ? [frame.candidate]
+        : [];
+    if (batch.length === 0) return;
     if (!this.pc || !this.pc.remoteDescription) {
-      this.pendingCandidates.push(frame.candidate);
+      this.pendingCandidates.push(...batch);
       return;
     }
-    try {
-      await this.pc.addIceCandidate(frame.candidate);
-    } catch {
-      /* a candidate for a gone connection is not an error worth showing */
+    for (const candidate of batch) {
+      try {
+        await this.pc.addIceCandidate(candidate);
+      } catch {
+        /* a candidate for a gone connection is not an error worth showing */
+      }
     }
+  }
+
+  /** Drops a batch that has not gone out yet: it belongs to a finished call. */
+  clearIceBatch() {
+    if (this.iceBatchTimer) {
+      clearTimeout(this.iceBatchTimer);
+      this.iceBatchTimer = null;
+    }
+    this.iceBatch = [];
   }
 
   async flushCandidates() {
@@ -393,9 +438,21 @@ export class CallSession {
       pc.addTransceiver('video', { direction: 'sendrecv' });
     }
 
+    // One frame per candidate would be a request every few hundred
+    // milliseconds during setup, so candidates are gathered for a moment and
+    // sent together: the same shape Android sends.
     pc.addEventListener('icecandidate', (event) => {
       if (!event.candidate) return;
-      void this.sendControl('ice', { candidate: event.candidate.toJSON() });
+      this.iceBatch.push(event.candidate.toJSON());
+      if (this.iceBatchTimer) return;
+      this.iceBatchTimer = setTimeout(() => {
+        this.iceBatchTimer = null;
+        const batch = this.iceBatch;
+        this.iceBatch = [];
+        if (batch.length === 0) return;
+        // The single field stays for older receivers; the array carries all.
+        void this.sendControl('ice', { candidate: batch[0], candidates: batch });
+      }, ICE_BATCH_MS);
     });
 
     pc.addEventListener('track', (event) => {
@@ -545,6 +602,8 @@ export class CallSession {
     this.cameraOn = Boolean(video);
     this.remoteStream = new MediaStream();
     this.pendingCandidates = [];
+    this.iceBatch = [];
+    this.clearIceBatch();
     this.lastEndReason = null;
 
     const name = this.getPeerName(peerId);
@@ -622,6 +681,8 @@ export class CallSession {
     this.remoteFingerprint = frame.fp || null;
     this.remoteStream = new MediaStream();
     this.pendingCandidates = [];
+    this.iceBatch = [];
+    this.clearIceBatch();
     this.offerSdp = frame.sdp;
     this.muted = false;
     this.cameraOn = false;
@@ -992,6 +1053,8 @@ export class CallSession {
     this.localStream = null;
     this.remoteStream = null;
     this.pendingCandidates = [];
+    this.iceBatch = [];
+    this.clearIceBatch();
     this.remoteFingerprint = null;
     this.offerSdp = null;
     this.cameraOn = false;
