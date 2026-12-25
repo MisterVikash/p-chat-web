@@ -58,17 +58,49 @@ function formatDuration(ms) {
   return `${minutes} minute${minutes === 1 ? '' : 's'} ${seconds} second${seconds === 1 ? '' : 's'}`;
 }
 
-/** Short ring tone built with WebAudio, so no audio file has to ship. */
+/**
+ * The ring: the sound file the app ships with, looped. If the file cannot play
+ * (missing, or the browser will not start it), a short WebAudio beep takes over
+ * so a call is never silent.
+ */
 class Ringer {
   constructor() {
     this.context = null;
     this.timer = null;
     this.kind = null;
+    this.audio = null;
   }
 
-  async start(kind) {
+  start(kind) {
     this.stop();
     this.kind = kind;
+    if (this.playFile(kind)) return;
+    void this.startBeep(kind);
+  }
+
+  /** Returns true when the file took over, so the beep must stay quiet. */
+  playFile(kind) {
+    try {
+      const audio = new Audio('sounds/call_ring.mp3');
+      audio.loop = true;
+      // The person being called hears it louder than the caller's ringback.
+      audio.volume = kind === 'incoming' ? 0.7 : 0.45;
+      this.audio = audio;
+      const fallback = () => {
+        if (this.audio !== audio) return;
+        this.audio = null;
+        void this.startBeep(kind);
+      };
+      audio.addEventListener('error', fallback, { once: true });
+      const started = audio.play();
+      if (started && typeof started.catch === 'function') started.catch(fallback);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async startBeep(kind) {
     try {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       if (!Ctx) return;
@@ -106,6 +138,15 @@ class Ringer {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.kind = null;
+    if (this.audio) {
+      try {
+        this.audio.pause();
+        this.audio.currentTime = 0;
+      } catch {
+        /* the element may already be gone */
+      }
+      this.audio = null;
+    }
   }
 }
 
@@ -114,8 +155,9 @@ class Ringer {
  * fills it in and keeps the screen reader announcements honest.
  */
 export class CallSession {
-  constructor({ messenger, announce, showAlert, getAccountId, getPeerName, getPeerId, getIceServers }) {
+  constructor({ messenger, announce, showAlert, getAccountId, getPeerName, getPeerId, getIceServers, playSound }) {
     this.messenger = messenger;
+    this.playSound = playSound || (() => {});
     this.getIceServers = getIceServers || null;
     this.announce = announce || (() => {});
     this.showAlert = showAlert || (() => {});
@@ -620,6 +662,7 @@ export class CallSession {
   async answer() {
     if (this.state !== 'incoming') return;
     this.primeAudio();
+    this.playSound('answer_call');
     this.setState('connecting');
     this.ringer.stop();
     if (this.ringTimer) clearTimeout(this.ringTimer);
@@ -765,6 +808,7 @@ export class CallSession {
       'aria-label',
       this.muted ? 'Unmute the microphone' : 'Mute the microphone',
     );
+    this.playSound(this.muted ? 'mute_audio' : 'unmute_audio');
     this.announce(this.muted ? 'Muted. Your voice is not going out.' : 'Unmuted. Your voice is going out.');
   }
 
@@ -903,6 +947,19 @@ export class CallSession {
     const duration = this.connectedAt ? Date.now() - this.connectedAt : 0;
 
     this.ringer.stop();
+    // A missed call has its own announcement; the end tone belongs to a call
+    // that was answered or hung up.
+    const endTones = new Set([
+      'hangup',
+      'declined',
+      'declined-by-me',
+      'connection-lost',
+      'remote-hangup',
+      'reset',
+    ]);
+    if (wasActive || endTones.has(reason)) {
+      this.playSound('end_call');
+    }
     for (const timer of ['ringTimer', 'connectTimer', 'failedTimer']) {
       if (this[timer]) clearTimeout(this[timer]);
       this[timer] = null;

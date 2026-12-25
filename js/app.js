@@ -12,6 +12,13 @@ const cfg = window.PCHAT_CONFIG || {};
 const api = new Api(cfg.serverUrl || '');
 const sounds = new Sounds('sounds/');
 
+// A browser only lets sound start after the person has touched the page, and
+// an incoming call arrives with no touch at all. Unlock once, on the very first
+// click or key press anywhere, so the ring is heard when it matters.
+for (const type of ['pointerdown', 'keydown', 'touchstart']) {
+  document.addEventListener(type, () => sounds.unlock(), { once: true, capture: true });
+}
+
 const FIREBASE_VERSION = '11.0.2';
 const REDIRECT_PENDING_KEY = 'pchat.redirect.pending';
 // The Google account that signed in last, so the next visit can offer
@@ -756,6 +763,9 @@ function startMessenger() {
     messenger,
     announce,
     showAlert,
+    // The same Sounds instance the message sounds use, so the ring, answer,
+    // end and mute tones are all the files the app ships with.
+    playSound: (name) => sounds.play(name),
     getAccountId: () => state.session && state.session.accountId,
     getPeerName: peerName,
     getPeerId: () => state.currentPeer,
