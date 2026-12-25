@@ -177,6 +177,11 @@
         <p id="groups-empty" class="note" hidden>You are not in any group yet.</p>
         <ul id="group-list" class="list" aria-label="Your groups"></ul>
 
+        <h2 class="section-title">Public groups</h2>
+        <p id="public-groups-status" class="status" role="status" aria-live="polite"></p>
+        <p id="public-groups-empty" class="note" hidden>No public groups yet.</p>
+        <ul id="public-group-list" class="list" aria-label="Public groups you can ask to join"></ul>
+
         <section id="group-create-panel" class="panel" hidden aria-labelledby="group-create-title">
           <div class="panel-head">
             <h2 id="group-create-title" class="panel-title">Create a group</h2>
@@ -187,6 +192,23 @@
               <label for="group-name">Group name</label>
               <input id="group-name" type="text" maxlength="60" autocomplete="off" />
             </div>
+            <fieldset class="field">
+              <legend>Public or private</legend>
+              <p class="hint">
+                A public group appears in the public list, and anyone can ask to join. You approve
+                or reject each ask. A private group appears nowhere: you add people yourself.
+              </p>
+              <div class="radio-row">
+                <label class="radio">
+                  <input type="radio" name="group-visibility" value="private" checked />
+                  <span>Private: only people you add</span>
+                </label>
+                <label class="radio">
+                  <input type="radio" name="group-visibility" value="public" />
+                  <span>Public: anyone can ask to join</span>
+                </label>
+              </div>
+            </fieldset>
             <fieldset class="field">
               <legend>Who is in it</legend>
               <p class="hint">Press a person to add or remove them. Your own name is always included.</p>
@@ -216,6 +238,8 @@
           <h2 id="group-menu-title" class="panel-title">More options</h2>
           <ul class="menu-list">
             <li><button id="btn-group-members" type="button">Show the members</button></li>
+            <li><button id="btn-group-invite" type="button" aria-expanded="false" aria-controls="group-invite-panel">Invite link</button></li>
+            <li id="group-requests-wrap" hidden><button id="btn-group-requests" type="button" aria-expanded="false" aria-controls="group-requests-panel">Join requests</button></li>
             <li><button id="btn-group-add-people" type="button">Add people</button></li>
             <li><button id="btn-group-rename" type="button">Rename this group</button></li>
             <li><button id="btn-group-report" type="button">Report this group</button></li>
@@ -237,6 +261,35 @@
           <p id="group-rename-status" class="status" role="status" aria-live="polite"></p>
           <button id="btn-group-rename-save" type="button" class="primary">Save the name</button>
           <button id="btn-group-rename-close" type="button">Close this form</button>
+        </section>
+
+        <section id="group-invite-panel" class="panel" hidden aria-labelledby="group-invite-title">
+          <div class="panel-head">
+            <h2 id="group-invite-title" class="panel-title">Invite link</h2>
+            <button id="btn-group-invite-close" type="button">Close this form</button>
+          </div>
+          <p id="group-invite-what" class="note"></p>
+          <div class="field">
+            <label for="group-invite-link">The link</label>
+            <input id="group-invite-link" type="text" readonly />
+            <p class="hint">
+              Anyone with this link can open the join page. A public group asks you to approve; a
+              private group adds the person straight away.
+            </p>
+          </div>
+          <button id="btn-group-invite-copy" type="button" class="primary">Copy the link</button>
+          <button id="btn-group-invite-new" type="button">Make a new link</button>
+          <p id="group-invite-status" class="status" role="status" aria-live="polite"></p>
+        </section>
+
+        <section id="group-requests-panel" class="panel" hidden aria-labelledby="group-requests-title">
+          <div class="panel-head">
+            <h2 id="group-requests-title" class="panel-title">People asking to join</h2>
+            <button id="btn-group-requests-close" type="button">Close this form</button>
+          </div>
+          <p id="group-requests-empty" class="note" hidden>Nobody is waiting to join.</p>
+          <ul id="group-requests-list" class="list notices" aria-label="People asking to join this group"></ul>
+          <p id="group-requests-status" class="status" role="status" aria-live="polite"></p>
         </section>
 
         <section id="group-add-panel" class="panel" hidden aria-labelledby="group-add-title">
@@ -283,6 +336,21 @@
             come back.
           </p>
         </form>
+      </section>
+
+      <!-- ------------------------------------------------------- join page -->
+      <!-- Opened from an invite link: /#join/<code>. Shows what the link is
+           for before signing in, then one button to join. -->
+      <section id="view-join" class="view" hidden aria-labelledby="join-title">
+        <h1 id="join-title" tabindex="-1">Join a group</h1>
+        <p id="join-status" class="status" role="status" aria-live="polite">Looking up this invite.</p>
+        <div id="join-card" hidden>
+          <p id="join-group-name" class="lede"></p>
+          <p id="join-invited-by" class="note"></p>
+          <p id="join-what-happens" class="note"></p>
+          <button id="btn-join-group" type="button" class="primary">Join this group</button>
+        </div>
+        <p id="join-done" class="note" hidden></p>
       </section>
 
       <!-- --------------------------------------------------------- profile -->
@@ -650,6 +718,6 @@
     <!-- The version query is load-bearing: GitHub Pages serves js/app.js with a
          long cache lifetime, so without a new value here a browser keeps running
          the previous build after a deploy. Bump it on every release. -->
-    <script type="module" src="js/app.js?v=2026-12-24-42"></script>
+    <script type="module" src="js/app.js?v=2026-12-25-43"></script>
   </body>
 </html>
